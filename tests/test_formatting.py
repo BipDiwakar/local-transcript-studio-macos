@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections import namedtuple
-
 from transcribe_local.formatting import (
     assemble_paragraphs,
     cleanup_transcript,
@@ -14,7 +12,7 @@ from transcribe_local.formatting import (
     timestamped_text,
 )
 
-TranscriptSegment = namedtuple("TranscriptSegment", "start end text")
+from transcribe_local.transcription import TranscriptSegment
 
 
 def test_assemble_paragraphs_joins_short_pauses_and_breaks_on_long_pauses():

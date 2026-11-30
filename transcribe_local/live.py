@@ -1,0 +1,398 @@
+from __future__ import annotations
+
+import re
+import subprocess
+import threading
+import time
+from collections import deque
+from typing import Any, Callable
+
+import numpy as np
+
+from .config import MLX_MODEL_REPOS
+from .formatting import assemble_paragraphs
+from .media import find_media_binary
+from .transcription import build_hotwords, build_initial_prompt, get_model, is_mlx_available
+
+
+SAMPLE_RATE = 16000
+CHUNK_MS = 100
+CHUNK_SAMPLES = SAMPLE_RATE * CHUNK_MS // 1000  # 1600 samples = 3200 bytes
+SILENCE_COMMIT_SEC = 1.1
+PARTIAL_INTERVAL_SEC = 1.2
+MAX_WINDOW_SEC = 18.0
+OVERLAP_KEEP_SEC = 0.4
+
+
+def _norm_word(word: str) -> str:
+    return re.sub(r"[^a-z0-9\u00c0-\u024f\u0900-\u097f]+", "", word.lower())
+
+
+def deduplicate_overlap(committed_text: str, candidate_text: str, max_overlap_words: int = 12) -> str:
+    """Strip any leading words from `candidate_text` that repeat the end of `committed_text`."""
+    candidate = candidate_text.strip()
+    if not candidate or not committed_text.strip():
+        return candidate
+
+    prev_words = committed_text.strip().split()
+    cand_words = candidate.split()
+    limit = min(max_overlap_words, len(prev_words), len(cand_words))
+
+    prev_tail = [_norm_word(w) for w in prev_words[-limit:]]
+    cand_head = [_norm_word(w) for w in cand_words[:limit]]
+
+    best_k = 0
+    for k in range(limit, 0, -1):
+        if prev_tail[-k:] == cand_head[:k] and any(prev_tail[-k:]):
+            best_k = k
+            break
+
+    if best_k == 0:
+        return candidate
+    return " ".join(cand_words[best_k:]).strip()
+
+
+def split_buffer_at_low_energy(
+    samples: np.ndarray,
+    *,
+    sample_rate: int = SAMPLE_RATE,
+    search_tail_sec: float = 2.0,
+    keep_overlap_sec: float = OVERLAP_KEEP_SEC,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Find a quiet split point near the end of `samples` to avoid cutting mid-word."""
+    total = len(samples)
+    window = max(int(0.08 * sample_rate), 1)
+    search_len = min(int(search_tail_sec * sample_rate), total // 2)
+    if search_len <= window * 2:
+        keep = min(int(keep_overlap_sec * sample_rate), total)
+        return samples, samples[max(0, total - keep) :]
+
+    tail_start = total - search_len
+    best_pos = total
+    best_energy = float("inf")
+    step = window // 2
+    for pos in range(tail_start, total - window, max(step, 1)):
+        energy = float(np.mean(samples[pos : pos + window] ** 2))
+        if energy < best_energy:
+            best_energy = energy
+            best_pos = pos + window // 2
+
+    keep_samples = int(keep_overlap_sec * sample_rate)
+    overlap_start = max(0, best_pos - keep_samples)
+    return samples[:best_pos], samples[overlap_start:]
+
+
+class LiveTranscriber:
+    """Thread-backed local live microphone/audio transcriber using ffmpeg + Whisper."""
+
+    def __init__(
+        self,
+        *,
+        device_index: str = "0",
+        model_name: str = "small",
+        engine: str = "faster-whisper",
+        language_code: str | None = None,
+        key_terms: str = "",
+        event_callback: Callable[[dict[str, Any]], None],
+    ) -> None:
+        self.device_index = device_index
+        self.model_name = model_name
+        self.engine = engine if (engine == "mlx-whisper" and is_mlx_available()) else "faster-whisper"
+        self.language_code = language_code
+        self.key_terms = key_terms
+        self.event_callback = event_callback
+
+        self._stop_event = threading.Event()
+        self._pause_event = threading.Event()
+        self._buf_lock = threading.Lock()
+        self._speech_chunks: deque[np.ndarray] = deque()
+        self._buffered_samples = 0
+        self._speech_detected = False
+        self._silence_elapsed = 0.0
+        self._noise_floor = 0.004
+        self._buffer_start_time = 0.0
+        self._session_elapsed = 0.0
+        self._last_partial_at = 0.0
+
+        self._process: subprocess.Popen[bytes] | None = None
+        self._reader_thread: threading.Thread | None = None
+        self._worker_thread: threading.Thread | None = None
+
+        self.segments: list[dict[str, Any]] = []
+        self.full_text = ""
+
+    def start(self) -> None:
+        if self._reader_thread and self._reader_thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._pause_event.clear()
+
+        ffmpeg = find_media_binary("ffmpeg")
+        cmd = [
+            ffmpeg,
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-f",
+            "avfoundation",
+            "-i",
+            f":{self.device_index}",
+            "-ac",
+            "1",
+            "-ar",
+            str(SAMPLE_RATE),
+            "-f",
+            "s16le",
+            "-",
+        ]
+        self._process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.event_callback({"type": "status", "state": "listening", "engine": self.engine, "model": self.model_name})
+        self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
+        self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self._reader_thread.start()
+        self._worker_thread.start()
+
+    def pause(self) -> None:
+        self._pause_event.set()
+        self.event_callback({"type": "status", "state": "paused"})
+
+    def resume(self) -> None:
+        self._pause_event.clear()
+        self.event_callback({"type": "status", "state": "listening"})
+
+    def clear(self) -> None:
+        with self._buf_lock:
+            self._speech_chunks.clear()
+            self._buffered_samples = 0
+            self._speech_detected = False
+            self._silence_elapsed = 0.0
+        self.segments = []
+        self.full_text = ""
+        self.event_callback({"type": "cleared"})
+
+    def stop(self, *, wait_for_decoder: bool = False) -> None:
+        self._stop_event.set()
+        if self._process and self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+        if self._reader_thread and self._reader_thread.is_alive():
+            self._reader_thread.join(timeout=2)
+        if self._worker_thread and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=None if wait_for_decoder else 4)
+        self.event_callback({"type": "status", "state": "stopped"})
+
+    def _reader_loop(self) -> None:
+        assert self._process is not None and self._process.stdout is not None
+        chunk_bytes = CHUNK_SAMPLES * 2
+        while not self._stop_event.is_set():
+            raw = self._process.stdout.read(chunk_bytes)
+            if not raw:
+                if self._process.poll() is not None:
+                    err = ""
+                    if self._process.stderr:
+                        try:
+                            err = self._process.stderr.read().decode("utf-8", errors="ignore").strip()
+                        except Exception:
+                            pass
+                    if not self._stop_event.is_set():
+                        self.event_callback(
+                            {
+                                "type": "error",
+                                "message": err or "Audio input stream ended. Check microphone permissions in macOS Settings.",
+                            }
+                        )
+                    self._stop_event.set()
+                break
+            if self._pause_event.is_set():
+                continue
+            self.ingest_pcm_bytes(raw)
+
+    def ingest_pcm_bytes(self, raw: bytes) -> float:
+        """Convert int16 PCM bytes to float32, update VAD/silence counters, and emit audio level."""
+        pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        if pcm.size == 0:
+            return 0.0
+
+        chunk_sec = pcm.size / SAMPLE_RATE
+        rms = float(np.sqrt(np.mean(pcm * pcm)))
+        threshold = max(0.009, self._noise_floor * 2.3)
+        is_speech = rms >= threshold
+
+        if not is_speech:
+            self._noise_floor = 0.94 * self._noise_floor + 0.06 * min(rms, 0.03)
+
+        with self._buf_lock:
+            self._session_elapsed += chunk_sec
+            if self._buffered_samples == 0:
+                self._buffer_start_time = max(0.0, self._session_elapsed - chunk_sec)
+
+            if is_speech or self._speech_detected:
+                self._speech_chunks.append(pcm)
+                self._buffered_samples += pcm.size
+
+            if is_speech:
+                self._speech_detected = True
+                self._silence_elapsed = 0.0
+            elif self._speech_detected:
+                self._silence_elapsed += chunk_sec
+            else:
+                # Keep at most 0.4s of pre-roll silence so word starts aren't clipped.
+                max_preroll = int(0.4 * SAMPLE_RATE)
+                self._speech_chunks.append(pcm)
+                self._buffered_samples += pcm.size
+                while self._buffered_samples > max_preroll and self._speech_chunks:
+                    dropped = self._speech_chunks.popleft()
+                    self._buffered_samples -= dropped.size
+                    self._buffer_start_time += dropped.size / SAMPLE_RATE
+
+        norm_level = min(1.0, rms * 6.0)
+        self.event_callback(
+            {
+                "type": "level",
+                "level": round(norm_level, 3),
+                "elapsed": round(self._session_elapsed, 1),
+            }
+        )
+        return norm_level
+
+    def _worker_loop(self) -> None:
+        while not self._stop_event.is_set():
+            time.sleep(0.15)
+            if self._pause_event.is_set():
+                continue
+
+            with self._buf_lock:
+                dur = self._buffered_samples / SAMPLE_RATE
+                speech_seen = self._speech_detected
+                silence_sec = self._silence_elapsed
+
+            if not speech_seen or dur < 0.6:
+                continue
+
+            should_commit = silence_sec >= SILENCE_COMMIT_SEC or dur >= MAX_WINDOW_SEC
+            if should_commit:
+                self._commit_current_buffer(split_tail=dur >= MAX_WINDOW_SEC)
+                continue
+
+            now = time.monotonic()
+            if now - self._last_partial_at >= PARTIAL_INTERVAL_SEC:
+                self._last_partial_at = now
+                self._emit_partial()
+
+        # Flush final utterance on stop
+        with self._buf_lock:
+            has_tail = self._speech_detected and (self._buffered_samples / SAMPLE_RATE) >= 0.4
+        if has_tail:
+            self._commit_current_buffer(split_tail=False)
+
+    def _snapshot_buffer(self) -> tuple[np.ndarray, float]:
+        with self._buf_lock:
+            if not self._speech_chunks:
+                return np.empty(0, dtype=np.float32), self._buffer_start_time
+            return np.concatenate(list(self._speech_chunks)), self._buffer_start_time
+
+    def _decode_samples(self, samples: np.ndarray, *, beam_size: int) -> tuple[str, str | None]:
+        tail_prompt = self.full_text[-180:].strip()
+        base_prompt = build_initial_prompt(self.key_terms)
+        combined_prompt = " ".join(part for part in (base_prompt, tail_prompt) if part) or None
+
+        if self.engine == "mlx-whisper":
+            import mlx_whisper  # type: ignore
+
+            repo = MLX_MODEL_REPOS.get(self.model_name, f"mlx-community/whisper-{self.model_name}-mlx")
+            kwargs: dict[str, Any] = {
+                "path_or_hf_repo": repo,
+                "temperature": (0.0, 0.2),
+                "condition_on_previous_text": False,
+                "initial_prompt": combined_prompt,
+                "verbose": False,
+            }
+            if self.language_code:
+                kwargs["language"] = self.language_code
+            out = mlx_whisper.transcribe(samples, **kwargs)
+            return str(out.get("text", "")).strip(), out.get("language")
+
+        model = get_model(self.model_name)
+        segments, info = model.transcribe(
+            samples,
+            language=self.language_code,
+            beam_size=beam_size,
+            best_of=beam_size,
+            initial_prompt=combined_prompt,
+            hotwords=build_hotwords(self.key_terms),
+            condition_on_previous_text=False,
+            temperature=(0.0, 0.2),
+            vad_filter=True,
+            vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 350, "speech_pad_ms": 200},
+        )
+        text = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
+        return text, getattr(info, "language", None)
+
+    def _emit_partial(self) -> None:
+        samples, _ = self._snapshot_buffer()
+        if samples.size < int(0.5 * SAMPLE_RATE):
+            return
+        try:
+            text, _ = self._decode_samples(samples, beam_size=1)
+        except Exception:
+            return
+        deduped = deduplicate_overlap(self.full_text, text)
+        if deduped:
+            self.event_callback({"type": "partial", "text": deduped})
+
+    def _commit_current_buffer(self, *, split_tail: bool) -> None:
+        with self._buf_lock:
+            if not self._speech_chunks:
+                return
+            samples = np.concatenate(list(self._speech_chunks))
+            start_time = self._buffer_start_time
+            if split_tail:
+                commit_samples, overlap_tail = split_buffer_at_low_energy(samples)
+                self._speech_chunks.clear()
+                if overlap_tail.size > 0:
+                    self._speech_chunks.append(overlap_tail)
+                self._buffered_samples = overlap_tail.size
+                self._buffer_start_time = start_time + (commit_samples.size - overlap_tail.size) / SAMPLE_RATE
+                self._speech_detected = True
+                self._silence_elapsed = 0.0
+            else:
+                commit_samples = samples
+                self._speech_chunks.clear()
+                self._buffered_samples = 0
+                self._speech_detected = False
+                self._silence_elapsed = 0.0
+                self._buffer_start_time = self._session_elapsed
+
+        if commit_samples.size < int(0.35 * SAMPLE_RATE):
+            return
+
+        try:
+            raw_text, detected_lang = self._decode_samples(commit_samples, beam_size=2)
+        except Exception as exc:
+            self.event_callback({"type": "error", "message": f"Live decode failed: {exc}"})
+            return
+
+        clean_text = deduplicate_overlap(self.full_text, raw_text)
+        if not clean_text:
+            self.event_callback({"type": "partial", "text": ""})
+            return
+
+        end_time = start_time + commit_samples.size / SAMPLE_RATE
+        segment = {"start": round(start_time, 2), "end": round(end_time, 2), "text": clean_text}
+        self.segments.append(segment)
+        self.full_text = assemble_paragraphs(self.segments)
+        self.event_callback(
+            {
+                "type": "committed",
+                "segment": segment,
+                "full_text": self.full_text,
+                "detected_language": detected_lang,
+            }
+        )

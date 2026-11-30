@@ -1,7 +1,9 @@
 import threading
 import time
 
+import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from transcribe_local import server
 from transcribe_local.server import app
@@ -99,3 +101,18 @@ def test_starts_a_job_and_polls_its_result(tmp_path, monkeypatch):
         result = wait_for_job(client, job_id, "completed")
         assert result["progress"] == 1
         assert result["result"]["text"] == "Demo"
+
+
+def test_progress_socket_reports_current_state_until_the_job_finishes(monkeypatch):
+    job = server.TranscriptionJob("demo", progress=0.4, stage="Decoding")
+    monkeypatch.setattr(server, "_JOBS", {job.job_id: job})
+    socket_url = "ws://127.0.0.1/api/transcribe/ws/demo"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(socket_url, headers={"Origin": "https://outside.invalid"}):
+                pytest.fail("Cross-origin socket was accepted")
+        with client.websocket_connect(socket_url, headers={"Origin": "http://127.0.0.1"}) as socket:
+            assert socket.receive_json()["progress"] == 0.4
+            with server._STATE_LOCK:
+                job.status, job.progress, job.stage = "completed", 1.0, "Complete"
+            assert socket.receive_json()["status"] == "completed"

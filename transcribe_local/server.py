@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 import tempfile
 import threading
@@ -9,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -60,6 +61,7 @@ _MEDIA_STORE: dict[str, UploadedMedia] = {}
 _JOBS: dict[str, TranscriptionJob] = {}
 _STATE_LOCK = threading.Lock()
 _INFERENCE_SLOT = threading.Lock()
+_TERMINAL_STATES = {"completed", "cancelled", "failed"}
 
 
 class TranscribeRequest(BaseModel):
@@ -337,3 +339,40 @@ def get_job_status(job_id: str) -> dict[str, Any]:
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
     return _job_snapshot(job)
+
+
+@app.websocket("/api/transcribe/ws/{job_id}")
+async def transcribe_ws(websocket: WebSocket, job_id: str) -> None:
+    origin = websocket.headers.get("origin")
+    scheme = "https" if websocket.url.scheme == "wss" else "http"
+    if origin is not None and origin != f"{scheme}://{websocket.url.netloc}":
+        await websocket.close(code=1008)
+        return
+
+    await websocket.accept()
+    with _STATE_LOCK:
+        job = _JOBS.get(job_id)
+    if not job:
+        await websocket.send_json({"status": "failed", "error": "Job not found."})
+        await websocket.close()
+        return
+
+    last_sent = None
+    try:
+        while True:
+            snapshot = _job_snapshot(job)
+            marker = (snapshot["status"], round(snapshot["progress"], 3), snapshot["stage"])
+            if marker != last_sent:
+                await websocket.send_json(snapshot)
+                last_sent = marker
+            if snapshot["status"] in _TERMINAL_STATES:
+                await websocket.close()
+                return
+            try:
+                message = await asyncio.wait_for(websocket.receive(), timeout=0.12)
+            except TimeoutError:
+                continue
+            if message["type"] == "websocket.disconnect":
+                return
+    except WebSocketDisconnect:
+        return

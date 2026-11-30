@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import threading
+import wave
 from pathlib import Path
 
 import pytest
+import numpy as np
+
+from transcribe_local import transcription
 
 from transcribe_local.transcription import (
     CancelledTranscriptionError,
@@ -32,3 +36,32 @@ def test_transcribe_cancellation_before_start(tmp_path: Path):
             language_code="en",
             cancel_event=cancel,
         )
+
+
+def test_long_pcm_is_bounded_with_contiguous_offsets(tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription, "_WINDOW_SECONDS", 2)
+    path = tmp_path / "long.wav"
+    rate = 16000
+    samples = np.full(rate * 5, 1024, dtype="<i2")
+    samples[rate:rate + 800] = 0
+    with wave.open(str(path), "wb") as output:
+        output.setparams((1, 2, rate, 0, "NONE", ""))
+        output.writeframes(samples.tobytes())
+
+    def decode(window, language, progress):
+        assert window.dtype == np.float32
+        assert len(window) <= rate * 2
+        calls.append((window, language))
+        progress(1, "Decoded")
+        segment = transcription.TranscriptSegment(0, len(window) / rate, "Test")
+        return transcription.TranscriptResult("Test", "en", 0.9, 1, (segment,))
+
+    calls, updates = [], []
+    result = transcription._transcribe_windows(path, decode, None, lambda p, _: updates.append(p), None)
+    assert len(calls) > 1
+    assert [language for _, language in calls] == [None] + ["en"] * (len(calls) - 1)
+    np.testing.assert_array_equal(np.concatenate([window for window, _ in calls]), samples / 32768)
+    assert result.segments[0].start == 0
+    assert result.segments[-1].end == pytest.approx(5)
+    assert all(a.end == pytest.approx(b.start) for a, b in zip(result.segments, result.segments[1:]))
+    assert updates == sorted(updates) and updates[-1] == 1

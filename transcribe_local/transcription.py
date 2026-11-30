@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import contextlib
 import gc
 import os
 import platform
 import re
+import sys
 import threading
+import wave
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
 from faster_whisper import BatchedInferencePipeline, WhisperModel
 
 from .config import MLX_MODEL_REPOS
@@ -42,7 +47,10 @@ class TranscriptResult:
 
 
 _MODEL_LOCK = threading.Lock()
-_LOADED_FASTER_MODEL: tuple[str, WhisperModel, BatchedInferencePipeline] | None = None
+_MLX_PROBE_LOCK = threading.Lock()
+_LOADED_FASTER_MODEL: tuple[str, WhisperModel] | None = None
+_WINDOW_SECONDS = 90
+_SAMPLE_RATE = 16000
 
 
 def optimal_cpu_threads() -> int:
@@ -55,6 +63,12 @@ def optimal_cpu_threads() -> int:
 
 
 def is_mlx_available() -> bool:
+    with _MLX_PROBE_LOCK:
+        return _probe_mlx_available()
+
+
+@cache
+def _probe_mlx_available() -> bool:
     if platform.system() != "Darwin" or platform.machine().lower() != "arm64":
         return False
     try:
@@ -85,20 +99,22 @@ def clear_model_cache() -> None:
     global _LOADED_FASTER_MODEL
     with _MODEL_LOCK:
         _LOADED_FASTER_MODEL = None
+        mlx_transcribe = sys.modules.get("mlx_whisper.transcribe")
+        holder = getattr(mlx_transcribe, "ModelHolder", None)
+        if holder is not None:
+            holder.model = holder.model_path = None
+        mlx = sys.modules.get("mlx.core")
+        if mlx is not None:
+            with contextlib.suppress(Exception):
+                mlx.clear_cache()
     gc.collect()
 
 
 def get_model(model_name: str) -> WhisperModel:
-    """Return a cached WhisperModel instance, unloading any different cached model first."""
-    model, _ = _get_faster_whisper_pair(model_name)
-    return model
-
-
-def _get_faster_whisper_pair(model_name: str) -> tuple[WhisperModel, BatchedInferencePipeline]:
     global _LOADED_FASTER_MODEL
     with _MODEL_LOCK:
         if _LOADED_FASTER_MODEL is not None and _LOADED_FASTER_MODEL[0] == model_name:
-            return _LOADED_FASTER_MODEL[1], _LOADED_FASTER_MODEL[2]
+            return _LOADED_FASTER_MODEL[1]
 
         # Explicitly release previous model before allocating new weights (important on 8 GB RAM).
         _LOADED_FASTER_MODEL = None
@@ -112,9 +128,71 @@ def _get_faster_whisper_pair(model_name: str) -> tuple[WhisperModel, BatchedInfe
             cpu_threads=threads,
             num_workers=1,
         )
-        batched = BatchedInferencePipeline(model=model)
-        _LOADED_FASTER_MODEL = (model_name, model, batched)
-        return model, batched
+        _LOADED_FASTER_MODEL = (model_name, model)
+        return model
+
+
+def _transcribe_windows(audio_path, decode, language, progress, cancel_event):
+    try:
+        audio = wave.open(str(audio_path), "rb")
+    except (wave.Error, EOFError):
+        return decode(audio_path, language, progress)
+
+    with audio:
+        total = audio.getnframes()
+        max_frames = _SAMPLE_RATE * _WINDOW_SECONDS
+        if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, _SAMPLE_RATE) or total <= max_frames:
+            return decode(audio_path, language, progress)
+
+        segments = []
+        count = 0
+        start = 0
+        detected = None
+        detected_probability = None
+        first_detection = None
+        first_probability = None
+        engine = "faster-whisper"
+        while start < total:
+            if cancel_event and cancel_event.is_set():
+                raise CancelledTranscriptionError("Transcription cancelled.")
+            samples = np.frombuffer(audio.readframes(max_frames), dtype="<i2")
+            if not len(samples):
+                break
+            length = len(samples)
+            if length == max_frames and start + length < total:
+                # Prefer a quiet boundary instead of cutting a word at exactly 90 seconds.
+                frame = _SAMPLE_RATE // 20
+                tail = samples[-frame * 30:].astype(np.int32).reshape(-1, frame)
+                length -= (len(tail) - int(np.abs(tail).mean(axis=1).argmin())) * frame - frame // 2
+                audio.setpos(start + length)
+            window = samples[:length].astype(np.float32)
+            window /= 32768.0
+
+            def window_progress(value, label):
+                if progress:
+                    progress((start + length * value) / total, label)
+
+            result = decode(window, language or detected, window_progress)
+            if detected is None and result.text.strip():
+                if first_detection is None:
+                    first_detection = result.detected_language
+                    first_probability = result.detected_probability
+                if result.detected_probability is None or result.detected_probability >= 0.6:
+                    detected = result.detected_language
+                    detected_probability = result.detected_probability
+            offset = start / _SAMPLE_RATE
+            for segment in result.segments:
+                segments.append(TranscriptSegment(offset + segment.start, offset + segment.end, segment.text))
+            if not result.segments and result.text.strip():
+                segments.append(TranscriptSegment(offset, (start + length) / _SAMPLE_RATE, result.text))
+            engine = result.engine_used
+            count += result.segment_count
+            start += length
+        return TranscriptResult(
+            text=assemble_paragraphs(segments), detected_language=detected or first_detection or language,
+            detected_probability=detected_probability if detected else first_probability, segment_count=count,
+            segments=tuple(segments), engine_used=engine,
+        )
 
 
 def transcribe_audio(
@@ -141,33 +219,33 @@ def transcribe_audio(
         engine_label = "Apple Silicon GPU" if chosen_engine == "mlx-whisper" else "local speech model"
         progress_callback(0.08, f"Loading {model_name} ({engine_label}). First download may take a moment.")
 
-    if chosen_engine == "mlx-whisper":
-        result = _run_mlx_transcription(
-            audio_path,
-            model_name=model_name,
-            language_code=language_code,
-            initial_prompt=initial_prompt,
-            progress_callback=progress_callback,
-            cancel_event=cancel_event,
+    model = get_model(model_name) if chosen_engine == "faster-whisper" else None
+    batched = BatchedInferencePipeline(model=model) if model is not None else None
+    if progress_callback:
+        progress_callback(0.18, "Transcribing with Apple Silicon GPU" if model is None else "Analyzing speech segments")
+
+    def decode(source, language, progress):
+        if model is None:
+            result = _run_mlx_transcription(
+                source, model_name=model_name, language_code=language,
+                initial_prompt=initial_prompt, progress_callback=None,
+                cancel_event=cancel_event,
+            )
+            if progress:
+                progress(1.0, "Processed audio window")
+            return result
+        return _run_faster_whisper_transcription(
+            model, batched, source, language_code=language, initial_prompt=initial_prompt,
+            hotwords=hotwords, beam_size=beam_size, progress_callback=progress,
+            progress_start=0, progress_span=0.96, cancel_event=cancel_event,
+            duration_hint=duration_hint if isinstance(source, Path) else len(source) / _SAMPLE_RATE,
         )
-    else:
-        model, batched = _get_faster_whisper_pair(model_name)
+
+    def report(value, label):
         if progress_callback:
-            progress_callback(0.18, "Analyzing speech segments")
-        result = _run_faster_whisper_transcription(
-            model,
-            batched,
-            audio_path,
-            language_code=language_code,
-            initial_prompt=initial_prompt,
-            hotwords=hotwords,
-            beam_size=beam_size,
-            progress_callback=progress_callback,
-            progress_start=0.18,
-            progress_span=0.77,
-            cancel_event=cancel_event,
-            duration_hint=duration_hint,
-        )
+            progress_callback(0.18 + 0.80 * value, label)
+
+    result = _transcribe_windows(audio_path, decode, language_code, report, cancel_event)
 
     retry_reason = _retry_reason(
         result,
@@ -177,31 +255,9 @@ def transcribe_audio(
     if retry_reason and auto_fallback_language:
         if progress_callback:
             progress_callback(0.12, f"Auto-detect looked unreliable; retrying as {auto_fallback_language}")
-        if chosen_engine == "mlx-whisper":
-            fallback = _run_mlx_transcription(
-                audio_path,
-                model_name=model_name,
-                language_code=auto_fallback_language,
-                initial_prompt=initial_prompt,
-                progress_callback=progress_callback,
-                cancel_event=cancel_event,
-            )
-        else:
-            model, batched = _get_faster_whisper_pair(model_name)
-            fallback = _run_faster_whisper_transcription(
-                model,
-                batched,
-                audio_path,
-                language_code=auto_fallback_language,
-                initial_prompt=initial_prompt,
-                hotwords=hotwords,
-                beam_size=beam_size,
-                progress_callback=progress_callback,
-                progress_start=0.18,
-                progress_span=0.77,
-                cancel_event=cancel_event,
-                duration_hint=duration_hint,
-            )
+        fallback = _transcribe_windows(audio_path, decode, auto_fallback_language, report, cancel_event)
+        if progress_callback:
+            progress_callback(1.0, "Transcription complete")
         return TranscriptResult(
             text=fallback.text,
             detected_language=fallback.detected_language,
@@ -213,13 +269,15 @@ def transcribe_audio(
             engine_used=chosen_engine,
         )
 
+    if progress_callback:
+        progress_callback(1.0, "Transcription complete")
     return result
 
 
 def _run_faster_whisper_transcription(
     model: WhisperModel,
     batched: BatchedInferencePipeline,
-    audio_path: Path,
+    audio_path: Path | np.ndarray,
     *,
     language_code: str | None,
     initial_prompt: str | None,
@@ -231,7 +289,6 @@ def _run_faster_whisper_transcription(
     cancel_event: threading.Event | None = None,
     duration_hint: float | None = None,
 ) -> TranscriptResult:
-    use_batched = duration_hint is None or duration_hint >= 30.0
     vad_params = {
         "threshold": 0.45,
         "min_speech_duration_ms": 200,
@@ -260,18 +317,11 @@ def _run_faster_whisper_transcription(
         "vad_parameters": vad_params,
     }
 
-    if use_batched:
-        segments, info = batched.transcribe(
-            str(audio_path),
-            batch_size=8,
-            without_timestamps=False,
-            **common_kwargs,
-        )
+    source = str(audio_path) if isinstance(audio_path, Path) else audio_path
+    if duration_hint is None or duration_hint >= 30:
+        segments, info = batched.transcribe(source, batch_size=2, without_timestamps=False, **common_kwargs)
     else:
-        segments, info = model.transcribe(
-            str(audio_path),
-            **common_kwargs,
-        )
+        segments, info = model.transcribe(source, **common_kwargs)
 
     transcript_segments: list[TranscriptSegment] = []
     count = 0
@@ -305,7 +355,7 @@ def _run_faster_whisper_transcription(
 
 
 def _run_mlx_transcription(
-    audio_path: Path,
+    audio_path: Path | np.ndarray,
     *,
     model_name: str,
     language_code: str | None,
@@ -336,7 +386,7 @@ def _run_mlx_transcription(
     if language_code:
         kwargs["language"] = language_code
 
-    raw = mlx_whisper.transcribe(str(audio_path), **kwargs)
+    raw = mlx_whisper.transcribe(str(audio_path) if isinstance(audio_path, Path) else audio_path, **kwargs)
 
     if cancel_event and cancel_event.is_set():
         raise CancelledTranscriptionError("Transcription cancelled.")

@@ -19,3 +19,39 @@ def test_workspace_preferences(tmp_path: Path, monkeypatch):
     storage.save_settings({"engine": "mlx-whisper", "quality_label": "Turbo"})
     assert storage.load_settings()["engine"] == "mlx-whisper"
     assert storage.load_settings()["quality_label"] == "Turbo"
+
+
+def test_projects_and_vocabulary(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(storage, "PROJECTS_DIR", tmp_path / "projects")
+    monkeypatch.setattr(storage, "VOCAB_PATH", tmp_path / "vocabulary_profiles.json")
+
+    assert storage.save_vocab_profile("Demo", "Orchid, API") == {"Demo": "Orchid, API"}
+    assert storage.delete_vocab_profile("Demo") == {}
+
+    created = storage.save_project("Sprint Sync", {"transcript_text": "We shipped it."})
+    assert created["file"] == "Sprint-Sync.json"
+    assert storage.list_projects()[0]["word_count"] == 3
+
+    renamed = storage.rename_project(created["file"], "Sprint Review")
+    assert renamed["file"] == "Sprint-Review.json"
+    assert storage.load_project(renamed["file"])["name"] == "Sprint Review"
+    assert storage.delete_project(renamed["file"])
+    assert storage.list_projects() == []
+
+
+def test_model_inventory_reports_complete_weights(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(storage, "huggingface_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage, "_MODEL_SCAN_CACHE", {"ts": 0.0, "entries": []})
+    snapshot = tmp_path / "models--Systran--faster-whisper-small" / "snapshots" / "revision"
+    snapshot.mkdir(parents=True)
+    weights = snapshot / "model.bin"
+    weights.touch()
+    assert not storage.model_cache_entries(force_refresh=True)[0]["complete"]
+
+    with weights.open("r+b") as handle:
+        handle.truncate(2 * 1024 * 1024)
+
+    models = storage.model_cache_entries(force_refresh=True)
+    assert models[0]["model"] == "small"
+    assert models[0]["complete"]
+    assert storage.is_model_cached("small")

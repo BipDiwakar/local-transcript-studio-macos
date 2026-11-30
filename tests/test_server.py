@@ -139,3 +139,29 @@ def test_cancel_waits_for_the_worker_and_does_not_publish_a_result(tmp_path, mon
         assert client.post(cancel_url).json()["status"] == "cancelling"
         assert wait_for_job(client, job_id, "cancelled")["result"] is None
         assert client.post(cancel_url).json()["status"] == "cancelled"
+
+
+def test_failed_job_releases_model_and_allows_the_next_job(tmp_path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.touch()
+    media = server.UploadedMedia("demo", source, source.name, "wav", 0, 0.1, False, {})
+    monkeypatch.setattr(server, "_MEDIA_STORE", {media.media_id: media})
+    monkeypatch.setattr(server, "_JOBS", {})
+    cache_cleared = threading.Event()
+    monkeypatch.setattr(server, "clear_model_cache", cache_cleared.set)
+
+    def fail(job, media, request):
+        raise RuntimeError("Audio conversion failed.")
+
+    monkeypatch.setattr(server, "_process_recording", fail)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        endpoint = "/api/transcribe/start"
+        request = {"media_id": "demo"}
+        first_id = client.post(endpoint, json=request).json()["job_id"]
+        failed = wait_for_job(client, first_id, "failed")
+        assert failed["error"] == "Audio conversion failed."
+        assert cache_cleared.is_set()
+
+        monkeypatch.setattr(server, "_process_recording", lambda *args: {"text": "Demo"})
+        second = client.post(endpoint, json=request)
+        assert wait_for_job(client, second.json()["job_id"], "completed")["result"]["text"] == "Demo"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import shutil
 import tempfile
 import threading
@@ -28,7 +29,17 @@ from .media import (
     validate_extension,
 )
 from .storage import invalidate_model_cache_scan, is_model_cached, load_session, load_settings, load_vocab_profiles
-from .transcription import CancelledTranscriptionError, build_hotwords, build_initial_prompt, is_mlx_available, transcribe_audio
+from .transcription import (
+    CancelledTranscriptionError,
+    build_hotwords,
+    build_initial_prompt,
+    clear_model_cache,
+    is_mlx_available,
+    transcribe_audio,
+)
+
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -276,27 +287,29 @@ def _process_recording(job: TranscriptionJob, media: UploadedMedia, req: Transcr
 
 
 def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest) -> None:
+    status, stage = "completed", "Complete"
+    result = None
+    error = None
     try:
         result = _process_recording(job, media, req)
         invalidate_model_cache_scan()
-        with _STATE_LOCK:
-            if job.cancel_event.is_set():
-                raise CancelledTranscriptionError()
-            job.result = result
-            job.progress = 1.0
-            job.stage = "Complete"
-            job.status = "completed"
     except CancelledTranscriptionError:
-        with _STATE_LOCK:
-            job.status = "cancelled"
-            job.stage = "Cancelled"
+        status, stage = "cancelled", "Cancelled"
     except Exception as exc:
-        with _STATE_LOCK:
-            job.status = "failed"
-            job.stage = "Failed"
-            job.error = str(exc)
+        status, stage = "failed", "Failed"
+        error = str(exc)
     finally:
+        try:
+            clear_model_cache()
+        except Exception:
+            _LOG.exception("Unable to clear the speech model cache")
         with _STATE_LOCK:
+            if status == "completed" and job.cancel_event.is_set():
+                status, stage = "cancelled", "Cancelled"
+            if status == "completed":
+                job.result = result
+                job.progress = 1.0
+            job.status, job.stage, job.error = status, stage, error
             job.elapsed_sec = round(time.perf_counter() - job.started_at, 2)
             _INFERENCE_SLOT.release()
 
@@ -315,9 +328,9 @@ def start_transcription(req: TranscribeRequest) -> dict[str, str]:
         raise HTTPException(status_code=400, detail=f"Unknown engine: {req.engine}")
 
     job = TranscriptionJob(job_id=uuid.uuid4().hex)
-    if not _INFERENCE_SLOT.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail="Another transcription is already running.")
     with _STATE_LOCK:
+        if not _INFERENCE_SLOT.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="Another transcription is already running.")
         _JOBS[job.job_id] = job
     try:
         threading.Thread(target=_run_job, args=(job, media, req), daemon=True).start()

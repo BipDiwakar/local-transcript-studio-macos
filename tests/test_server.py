@@ -116,3 +116,26 @@ def test_progress_socket_reports_current_state_until_the_job_finishes(monkeypatc
             with server._STATE_LOCK:
                 job.status, job.progress, job.stage = "completed", 1.0, "Complete"
             assert socket.receive_json()["status"] == "completed"
+
+
+def test_cancel_waits_for_the_worker_and_does_not_publish_a_result(tmp_path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.touch()
+    media = server.UploadedMedia("demo", source, source.name, "wav", 0, 0.1, False, {})
+    monkeypatch.setattr(server, "_MEDIA_STORE", {media.media_id: media})
+    monkeypatch.setattr(server, "_JOBS", {})
+    entered = threading.Event()
+
+    def process(job, media, request):
+        entered.set()
+        assert job.cancel_event.wait(5)
+        return {"text": "Cancelled output"}
+
+    monkeypatch.setattr(server, "_process_recording", process)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        job_id = client.post("/api/transcribe/start", json={"media_id": "demo"}).json()["job_id"]
+        assert entered.wait(5)
+        cancel_url = f"/api/transcribe/cancel/{job_id}"
+        assert client.post(cancel_url).json()["status"] == "cancelling"
+        assert wait_for_job(client, job_id, "cancelled")["result"] is None
+        assert client.post(cancel_url).json()["status"] == "cancelled"

@@ -28,7 +28,7 @@ from .media import (
     validate_extension,
 )
 from .storage import invalidate_model_cache_scan, is_model_cached, load_session, load_settings, load_vocab_profiles
-from .transcription import build_hotwords, build_initial_prompt, is_mlx_available, transcribe_audio
+from .transcription import CancelledTranscriptionError, build_hotwords, build_initial_prompt, is_mlx_available, transcribe_audio
 
 
 @dataclass
@@ -53,6 +53,7 @@ class TranscriptionJob:
     elapsed_sec: float = 0.0
     error: str | None = None
     result: dict[str, Any] | None = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
 
 
 _TEMP_MEDIA = tempfile.TemporaryDirectory(prefix="local_transcript_studio_media-")
@@ -239,6 +240,8 @@ def _process_recording(job: TranscriptionJob, media: UploadedMedia, req: Transcr
             job.elapsed_sec = round(time.perf_counter() - job.started_at, 2)
 
     with tempfile.TemporaryDirectory(prefix="lts-job-") as tmp:
+        if job.cancel_event.is_set():
+            raise CancelledTranscriptionError()
         audio_wav = Path(tmp) / "audio.wav"
         on_progress(0.04, "Extracting 16 kHz speech track")
         quiet = bool(media.audio_quality.get("needs_normalization", False))
@@ -252,6 +255,7 @@ def _process_recording(job: TranscriptionJob, media: UploadedMedia, req: Transcr
             hotwords=build_hotwords(req.key_terms),
             beam_size=int(preset["beam"]),
             progress_callback=on_progress,
+            cancel_event=job.cancel_event,
             duration_hint=media.duration_seconds,
         )
 
@@ -276,10 +280,16 @@ def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest
         result = _process_recording(job, media, req)
         invalidate_model_cache_scan()
         with _STATE_LOCK:
+            if job.cancel_event.is_set():
+                raise CancelledTranscriptionError()
             job.result = result
             job.progress = 1.0
             job.stage = "Complete"
             job.status = "completed"
+    except CancelledTranscriptionError:
+        with _STATE_LOCK:
+            job.status = "cancelled"
+            job.stage = "Cancelled"
     except Exception as exc:
         with _STATE_LOCK:
             job.status = "failed"
@@ -339,6 +349,18 @@ def get_job_status(job_id: str) -> dict[str, Any]:
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
     return _job_snapshot(job)
+
+
+@app.post("/api/transcribe/cancel/{job_id}")
+def cancel_transcription(job_id: str) -> dict[str, str]:
+    with _STATE_LOCK:
+        job = _JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if job.status in _TERMINAL_STATES:
+            return {"status": job.status}
+        job.cancel_event.set()
+    return {"status": "cancelling"}
 
 
 @app.websocket("/api/transcribe/ws/{job_id}")

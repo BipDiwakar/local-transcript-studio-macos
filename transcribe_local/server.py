@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
@@ -173,4 +173,19 @@ def upload_media(file: UploadFile = File(...)) -> dict[str, Any]:
         "duration_human": format_duration(item.duration_seconds),
         "is_video": item.is_video,
         "audio_quality": item.audio_quality,
+        "audio_url": f"/api/media/{media_id}/audio",
     }
+
+
+@app.get("/api/media/{media_id}/audio")
+def stream_media_audio(media_id: str) -> FileResponse:
+    with _STATE_LOCK:
+        item = _MEDIA_STORE.get(media_id)
+    if not item or not item.file_path.is_file():
+        raise HTTPException(status_code=404, detail="Media file no longer available.")
+    return FileResponse(
+        item.file_path,
+        filename=item.original_name,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "no-store"},
+    )

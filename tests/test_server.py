@@ -43,3 +43,17 @@ def test_upload_rejects_bad_extensions_and_rolls_back_oversized_files(tmp_path, 
     assert invalid.status_code == 400
     assert oversized.status_code == 413
     assert not list(tmp_path.iterdir())
+
+
+def test_preview_serves_byte_ranges_from_the_local_file(tmp_path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.write_bytes(b"0123456789")
+    media = server.UploadedMedia("preview", source, source.name, "wav", 10, 0.1, False, {})
+    monkeypatch.setattr(server, "_MEDIA_STORE", {media.media_id: media})
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        preview = client.get("/api/media/preview/audio", headers={"Range": "bytes=3-5"})
+        missing = client.get("/api/media/unknown/audio")
+    assert preview.status_code == 206
+    assert preview.content == b"345"
+    assert preview.headers["content-disposition"].startswith("inline;")
+    assert missing.status_code == 404

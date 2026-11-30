@@ -32,3 +32,14 @@ def test_bootstrap_reports_defaults_and_local_model_status(monkeypatch):
     balanced = next(preset for preset in data["presets"] if preset["label"] == "Balanced")
     assert balanced["cached"] == {"faster-whisper": True, "mlx-whisper": False}
     assert any(engine["available"] for engine in data["engines"])
+
+
+def test_upload_rejects_bad_extensions_and_rolls_back_oversized_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "TEMP_MEDIA_ROOT", tmp_path)
+    monkeypatch.setattr(server, "DEFAULT_MAX_FILE_MB", 1)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        invalid = client.post("/api/media/upload", files={"file": ("sample.txt", b"not audio")})
+        oversized = client.post("/api/media/upload", files={"file": ("sample.wav", b"x" * (1024 * 1024 + 1))})
+    assert invalid.status_code == 400
+    assert oversized.status_code == 413
+    assert not list(tmp_path.iterdir())

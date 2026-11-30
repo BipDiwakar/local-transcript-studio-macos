@@ -1,5 +1,6 @@
 import threading
 import time
+import wave
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from transcribe_local import server
 from transcribe_local.server import app
+from transcribe_local.transcription import TranscriptResult, TranscriptSegment
 
 
 def test_health():
@@ -165,3 +167,41 @@ def test_failed_job_releases_model_and_allows_the_next_job(tmp_path, monkeypatch
         monkeypatch.setattr(server, "_process_recording", lambda *args: {"text": "Demo"})
         second = client.post(endpoint, json=request)
         assert wait_for_job(client, second.json()["job_id"], "completed")["result"]["text"] == "Demo"
+
+
+def test_upload_checks_real_audio_and_feeds_normalized_pcm_to_the_decoder(tmp_path, monkeypatch):
+    root = tmp_path / "uploads"
+    monkeypatch.setattr(server, "TEMP_MEDIA_ROOT", root)
+    monkeypatch.setattr(server, "_MEDIA_STORE", {})
+    monkeypatch.setattr(server, "_JOBS", {})
+    source = tmp_path / "generated.wav"
+    with wave.open(str(source), "wb") as file:
+        file.setparams((2, 2, 8000, 0, "NONE", "not compressed"))
+        file.writeframes(b"\0" * 8000)
+
+    def decode(audio, **options):
+        with wave.open(str(audio), "rb") as file:
+            assert (file.getnchannels(), file.getframerate(), file.getsampwidth()) == (1, 16000, 2)
+        assert options["language_code"] == "pt"
+        assert "Orchid" in options["hotwords"]
+        return TranscriptResult("Demo transcript.", "pt", 0.99, 1, (TranscriptSegment(0, 0.25, "Demo transcript."),))
+
+    monkeypatch.setattr(server, "transcribe_audio", decode)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        invalid = client.post("/api/media/upload", files={"file": ("sample.wav", b"wrong content")})
+        assert invalid.status_code == 400
+        assert not list(root.iterdir())
+        with source.open("rb") as file:
+            upload = client.post("/api/media/upload", files={"file": (source.name, file, "audio/wav")})
+        assert upload.status_code == 200
+        media = upload.json()
+        assert media["duration_seconds"] == 0.25
+        assert client.get(media["audio_url"]).content == source.read_bytes()
+        start = client.post(
+            "/api/transcribe/start",
+            json={"media_id": media["media_id"], "language_label": "Portuguese", "key_terms": "Orchid", "normalize": False},
+        )
+        result = wait_for_job(client, start.json()["job_id"], "completed")["result"]
+        assert result["source_filename"] == source.name
+        assert result["detected_language"] == "pt"
+        assert result["segments"] == [{"start": 0, "end": 0.25, "text": "Demo transcript."}]

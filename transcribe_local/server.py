@@ -26,6 +26,7 @@ from .media import (
     human_size,
     inspect_media,
     list_audio_input_devices,
+    probe_audio_stream,
     validate_extension,
 )
 from .storage import invalidate_model_cache_scan, is_model_cached, load_session, load_settings, load_vocab_profiles
@@ -193,6 +194,8 @@ def upload_media(file: UploadFile = File(...)) -> dict[str, Any]:
         raise
 
     try:
+        if total_bytes == 0 or not probe_audio_stream(dest)["codec_name"]:
+            raise MediaError("The file does not contain a readable audio track.")
         details = inspect_media(dest, filename)
         quality = analyze_audio(dest)
     except MediaError as exc:

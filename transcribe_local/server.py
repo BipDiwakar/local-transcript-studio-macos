@@ -3,19 +3,31 @@ from __future__ import annotations
 import shutil
 import tempfile
 import threading
+import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
-from .media import MediaError, analyze_audio, format_duration, human_size, inspect_media, list_audio_input_devices, validate_extension
-from .storage import is_model_cached, load_session, load_settings, load_vocab_profiles
-from .transcription import is_mlx_available
+from .formatting import reliability_warnings
+from .media import (
+    MediaError,
+    analyze_audio,
+    extract_audio,
+    format_duration,
+    human_size,
+    inspect_media,
+    list_audio_input_devices,
+    validate_extension,
+)
+from .storage import invalidate_model_cache_scan, is_model_cached, load_session, load_settings, load_vocab_profiles
+from .transcription import build_hotwords, build_initial_prompt, is_mlx_available, transcribe_audio
 
 
 @dataclass
@@ -30,10 +42,33 @@ class UploadedMedia:
     audio_quality: dict[str, Any]
 
 
+@dataclass
+class TranscriptionJob:
+    job_id: str
+    status: str = "running"
+    progress: float = 0.0
+    stage: str = "Preparing audio"
+    started_at: float = field(default_factory=time.perf_counter)
+    elapsed_sec: float = 0.0
+    error: str | None = None
+    result: dict[str, Any] | None = None
+
+
 _TEMP_MEDIA = tempfile.TemporaryDirectory(prefix="local_transcript_studio_media-")
 TEMP_MEDIA_ROOT = Path(_TEMP_MEDIA.name)
 _MEDIA_STORE: dict[str, UploadedMedia] = {}
+_JOBS: dict[str, TranscriptionJob] = {}
 _STATE_LOCK = threading.Lock()
+_INFERENCE_SLOT = threading.Lock()
+
+
+class TranscribeRequest(BaseModel):
+    media_id: str
+    language_label: str = "English"
+    quality_label: str = "Balanced"
+    engine: str = "faster-whisper"
+    key_terms: str = ""
+    normalize: bool | None = None
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -189,3 +224,116 @@ def stream_media_audio(media_id: str) -> FileResponse:
         content_disposition_type="inline",
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _process_recording(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest) -> dict[str, Any]:
+    preset = QUALITY_PRESETS[req.quality_label]
+    normalize = bool(preset["normalize"]) if req.normalize is None else req.normalize
+
+    def on_progress(pct: float, label: str) -> None:
+        with _STATE_LOCK:
+            job.progress = max(0.0, min(1.0, float(pct)))
+            job.stage = label
+            job.elapsed_sec = round(time.perf_counter() - job.started_at, 2)
+
+    with tempfile.TemporaryDirectory(prefix="lts-job-") as tmp:
+        audio_wav = Path(tmp) / "audio.wav"
+        on_progress(0.04, "Extracting 16 kHz speech track")
+        quiet = bool(media.audio_quality.get("needs_normalization", False))
+        extract_audio(media.file_path, audio_wav, normalize=normalize, quiet_audio=quiet)
+        result = transcribe_audio(
+            audio_wav,
+            model_name=str(preset["model"]),
+            language_code=LANGUAGES[req.language_label],
+            engine=req.engine,
+            initial_prompt=build_initial_prompt(req.key_terms),
+            hotwords=build_hotwords(req.key_terms),
+            beam_size=int(preset["beam"]),
+            progress_callback=on_progress,
+            duration_hint=media.duration_seconds,
+        )
+
+    elapsed = round(time.perf_counter() - job.started_at, 2)
+    return {
+        "text": result.text,
+        "segments": [{"start": seg.start, "end": seg.end, "text": seg.text} for seg in result.segments],
+        "segment_count": result.segment_count,
+        "detected_language": result.detected_language or "",
+        "detected_probability": result.detected_probability,
+        "engine_used": result.engine_used,
+        "elapsed_sec": elapsed,
+        "rtf": round(elapsed / max(media.duration_seconds or elapsed, 0.1), 3),
+        "warnings": reliability_warnings(result.text, result.detected_probability),
+        "source_filename": media.original_name,
+        "selected_language_label": req.language_label,
+    }
+
+
+def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest) -> None:
+    try:
+        result = _process_recording(job, media, req)
+        invalidate_model_cache_scan()
+        with _STATE_LOCK:
+            job.result = result
+            job.progress = 1.0
+            job.stage = "Complete"
+            job.status = "completed"
+    except Exception as exc:
+        with _STATE_LOCK:
+            job.status = "failed"
+            job.stage = "Failed"
+            job.error = str(exc)
+    finally:
+        with _STATE_LOCK:
+            job.elapsed_sec = round(time.perf_counter() - job.started_at, 2)
+            _INFERENCE_SLOT.release()
+
+
+@app.post("/api/transcribe/start")
+def start_transcription(req: TranscribeRequest) -> dict[str, str]:
+    with _STATE_LOCK:
+        media = _MEDIA_STORE.get(req.media_id)
+    if not media or not media.file_path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded media not found. Please select the file again.")
+    if req.quality_label not in QUALITY_PRESETS:
+        raise HTTPException(status_code=400, detail=f"Unknown quality preset: {req.quality_label}")
+    if req.language_label not in LANGUAGES:
+        raise HTTPException(status_code=400, detail=f"Unknown language: {req.language_label}")
+    if req.engine not in ENGINES:
+        raise HTTPException(status_code=400, detail=f"Unknown engine: {req.engine}")
+
+    job = TranscriptionJob(job_id=uuid.uuid4().hex)
+    if not _INFERENCE_SLOT.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Another transcription is already running.")
+    with _STATE_LOCK:
+        _JOBS[job.job_id] = job
+    try:
+        threading.Thread(target=_run_job, args=(job, media, req), daemon=True).start()
+    except BaseException:
+        with _STATE_LOCK:
+            _JOBS.pop(job.job_id, None)
+            _INFERENCE_SLOT.release()
+        raise
+    return {"job_id": job.job_id}
+
+
+def _job_snapshot(job: TranscriptionJob) -> dict[str, Any]:
+    with _STATE_LOCK:
+        return {
+            "job_id": job.job_id,
+            "status": job.status,
+            "progress": job.progress,
+            "stage": job.stage,
+            "elapsed_sec": job.elapsed_sec,
+            "error": job.error,
+            "result": job.result,
+        }
+
+
+@app.get("/api/transcribe/status/{job_id}")
+def get_job_status(job_id: str) -> dict[str, Any]:
+    with _STATE_LOCK:
+        job = _JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return _job_snapshot(job)

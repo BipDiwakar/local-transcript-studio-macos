@@ -1,3 +1,6 @@
+import threading
+import time
+
 from fastapi.testclient import TestClient
 
 from transcribe_local import server
@@ -57,3 +60,42 @@ def test_preview_serves_byte_ranges_from_the_local_file(tmp_path, monkeypatch):
     assert preview.content == b"345"
     assert preview.headers["content-disposition"].startswith("inline;")
     assert missing.status_code == 404
+
+
+def wait_for_job(client, job_id, status):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        result = client.get(f"/api/transcribe/status/{job_id}").json()
+        if result["status"] == status:
+            return result
+        time.sleep(0.01)
+    raise AssertionError(f"Job did not reach {status}: {result}")
+
+
+def test_starts_a_job_and_polls_its_result(tmp_path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.touch()
+    media = server.UploadedMedia("demo", source, source.name, "wav", 0, 0.1, False, {})
+    monkeypatch.setattr(server, "_MEDIA_STORE", {media.media_id: media})
+    monkeypatch.setattr(server, "_JOBS", {})
+    entered, finish = threading.Event(), threading.Event()
+
+    def process(job, media, request):
+        entered.set()
+        assert finish.wait(5)
+        return {"text": "Demo"}
+
+    monkeypatch.setattr(server, "_process_recording", process)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.post("/api/transcribe/start", json={"media_id": "missing"}).status_code == 404
+        assert client.post("/api/transcribe/start", json={"media_id": "demo", "engine": "unknown"}).status_code == 400
+        job_id = client.post("/api/transcribe/start", json={"media_id": "demo"}).json()["job_id"]
+        try:
+            assert entered.wait(5)
+            assert client.get(f"/api/transcribe/status/{job_id}").json()["status"] == "running"
+            assert client.post("/api/transcribe/start", json={"media_id": "demo"}).status_code == 409
+        finally:
+            finish.set()
+        result = wait_for_job(client, job_id, "completed")
+        assert result["progress"] == 1
+        assert result["result"]["text"] == "Demo"

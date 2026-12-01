@@ -178,6 +178,7 @@
                 Tools ▾
               </button>
               <button type="button" class="btn btn-secondary btn-sm" id="copy-btn">Copy</button>
+              <button type="button" class="btn btn-primary btn-sm" id="open-export-btn" aria-expanded="false" aria-controls="export-drawer">Export ▾</button>
             </div>
           </header>
 
@@ -230,6 +231,29 @@
               </div>
             </div>
           </search>
+
+          <div class="export-drawer" id="export-drawer" hidden>
+            <div class="export-drawer-inner">
+              <div class="field inline-field">
+                <label for="export-template">Template</label>
+                <select id="export-template">
+                  <option value="Clean Transcript">Clean Transcript</option>
+                  <option value="Timestamped">Timestamped</option>
+                  <option value="Meeting Notes">Meeting Notes</option>
+                </select>
+              </div>
+              <div class="export-buttons">
+                <button type="button" class="btn btn-secondary btn-sm export-fmt-btn" data-fmt="txt">TXT</button>
+                <button type="button" class="btn btn-secondary btn-sm export-fmt-btn" data-fmt="docx">Word</button>
+                <button type="button" class="btn btn-secondary btn-sm export-fmt-btn" data-fmt="pdf">PDF</button>
+                <button type="button" class="btn btn-secondary btn-sm export-fmt-btn" data-fmt="srt">SRT</button>
+                <button type="button" class="btn btn-secondary btn-sm export-fmt-btn" data-fmt="vtt">VTT</button>
+                <button type="button" class="btn btn-primary btn-sm export-fmt-btn" data-fmt="all">Save All</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="close-export-btn">Close</button>
+              </div>
+            </div>
+            <div class="export-status" id="export-status" hidden></div>
+          </div>
 
           <div class="stage-body">
             <div class="reading-column">

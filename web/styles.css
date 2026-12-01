@@ -317,6 +317,28 @@ body {
   gap: 10px;
 }
 
+
+.inline-field {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-field select {
+  inline-size: auto;
+  min-inline-size: 165px;
+}
+
+.export-status {
+  max-inline-size: 860px;
+  margin: 8px auto 0;
+  font-size: 0.82rem;
+  color: var(--success);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .form-row-4 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

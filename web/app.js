@@ -318,6 +318,8 @@
     $("warning-banner").hidden = !result.warnings?.length;
     setTranscriptState(result.text, result.segments);
     selectView("editor");
+    showExport(false);
+    $("export-status").hidden = true;
     showStage("workspace");
     $("transcript-editor").focus();
     showToast("Transcription complete");
@@ -356,6 +358,7 @@
 
     const hasText = Boolean(text.trim());
     $("copy-btn").disabled = !hasText;
+    $("open-export-btn").disabled = !hasText;
   }
 
   function setTranscriptState(text, segments = state.session.segments, { save = true } = {}) {
@@ -704,6 +707,57 @@
     });
   }
 
+  function showExport(open) {
+    $("export-drawer").hidden = !open;
+    $("open-export-btn").setAttribute("aria-expanded", open);
+  }
+
+  function wireExports() {
+    $("open-export-btn").addEventListener("click", () => showExport($("export-drawer").hidden));
+    $("close-export-btn").addEventListener("click", () => {
+      showExport(false);
+      $("open-export-btn").focus();
+    });
+    const formats = Array.from(document.querySelectorAll(".export-fmt-btn"));
+    for (const button of formats) {
+      button.addEventListener("click", async () => {
+        const session = state.session;
+        for (const format of formats) format.disabled = true;
+        try {
+          const result = await api("/api/export", jsonPost({
+            export_type: button.dataset.fmt,
+            template: $("export-template").value,
+            filename: session.project_name || session.source_filename || "transcription",
+            language: session.selected_language_label,
+            text: session.transcript_text,
+            segments: session.segments,
+          }));
+          if (session !== state.session) return;
+          const status = $("export-status");
+          const text = document.createElement("span");
+          text.textContent = "Saved: " + result.files.map((file) => file.name).join(", ");
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "btn btn-ghost btn-xs";
+          open.textContent = "Show in Finder";
+          open.addEventListener("click", async () => {
+            try {
+              await api("/api/open-folder", jsonPost({ target: "exports" }));
+            } catch (error) {
+              showToast(error.message, { isError: true });
+            }
+          });
+          status.replaceChildren(text, open);
+          status.hidden = false;
+        } catch (error) {
+          showToast(error.message, { isError: true });
+        } finally {
+          for (const format of formats) format.disabled = false;
+        }
+      });
+    }
+  }
+
   async function init() {
     wireSidebar();
     wireUpload();
@@ -718,6 +772,7 @@
     });
     wireTools();
     wireViews();
+    wireExports();
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
     state.session = { ...emptySession(), ...(data.session || {}) };

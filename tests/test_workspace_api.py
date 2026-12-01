@@ -130,3 +130,19 @@ def test_export_writes_valid_files_without_overwriting(client, tmp_path, monkeyp
     assert Path(second.json()["files"][0]["path"]) != paths["txt"]
     assert "Demo transcript." in paths["txt"].read_text()
     assert client.post("/api/export", json={"export_type": "txt"}).status_code == 400
+
+
+def test_export_all_preserves_caption_timing(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "EXPORT_DIR", tmp_path)
+    response = client.post("/api/export", json={
+        "export_type": "all",
+        "template": "Timestamped",
+        "text": "Example caption.",
+        "segments": [{"start": 2.5, "end": 4.0, "text": "Example caption."}],
+    })
+    assert response.status_code == 200
+    paths = {file["type"]: Path(file["path"]) for file in response.json()["files"]}
+    assert set(paths) == {"txt", "docx", "pdf", "srt", "vtt"}
+    assert "[00:02] Example caption." in paths["txt"].read_text()
+    assert "00:00:02,500 --> 00:00:04,000" in paths["srt"].read_text()
+    assert paths["vtt"].read_text().startswith("WEBVTT")

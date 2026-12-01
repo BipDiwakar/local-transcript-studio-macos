@@ -18,8 +18,8 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
-from .exporters import docx_bytes, pdf_bytes, txt_bytes
-from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings
+from .exporters import docx_bytes, pdf_bytes, srt_bytes, txt_bytes, vtt_bytes
+from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings, timestamped_text
 from .media import (
     MediaError,
     analyze_audio,
@@ -151,10 +151,12 @@ class SettingsPayload(BaseModel):
 
 
 class ExportPayload(BaseModel):
-    export_type: Literal["txt", "docx", "pdf"]
+    export_type: Literal["txt", "docx", "pdf", "srt", "vtt", "all"]
+    template: Literal["Clean Transcript", "Timestamped", "Meeting Notes"] = "Clean Transcript"
     filename: str = "transcription"
     language: str = "English"
     text: str = ""
+    segments: list[dict[str, Any]] = []
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -289,12 +291,27 @@ def _write_export(filename: str, extension: str, data: bytes) -> dict[str, str]:
 
 @app.post("/api/export")
 def export_transcript(payload: ExportPayload) -> dict[str, Any]:
-    if not payload.text.strip():
+    if not payload.text.strip() and not payload.segments:
         raise HTTPException(status_code=400, detail="Nothing to export yet.")
 
-    writer = {"txt": txt_bytes, "docx": docx_bytes, "pdf": pdf_bytes}[payload.export_type]
-    data = writer(payload.filename, payload.language, payload.text, datetime.now())
-    return {"folder": str(export_folder()), "files": [_write_export(payload.filename, payload.export_type, data)]}
+    body = payload.text
+    if payload.template == "Timestamped" and payload.segments:
+        body = timestamped_text(payload.segments)
+    elif payload.template == "Meeting Notes":
+        body = f"{meeting_notes(payload.text)}\n\nTranscript\n\n{payload.text}"
+
+    documents = {"txt": txt_bytes, "docx": docx_bytes, "pdf": pdf_bytes}
+    subtitles = {"srt": srt_bytes, "vtt": vtt_bytes}
+    targets = [*documents, *subtitles] if payload.export_type == "all" else [payload.export_type]
+    created_at = datetime.now()
+    files = []
+    for extension in targets:
+        if extension in subtitles:
+            data = subtitles[extension](payload.segments, payload.text)
+        else:
+            data = documents[extension](payload.filename, payload.language, body, created_at)
+        files.append(_write_export(payload.filename, extension, data))
+    return {"folder": str(export_folder()), "files": files}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

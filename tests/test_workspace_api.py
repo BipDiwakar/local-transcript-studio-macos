@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+from docx import Document
 from fastapi.testclient import TestClient
 
 from transcribe_local import server, storage
@@ -108,3 +111,22 @@ def test_settings_are_validated_and_restore_saved_defaults(client, tmp_path, mon
     assert client.post("/api/settings", json={"quality_label": "Unsupported"}).status_code == 400
     assert client.post("/api/settings", json={"mic_device_index": "bad"}).status_code == 400
     assert client.get("/api/bootstrap").json()["settings"] == settings
+
+
+def test_export_writes_valid_files_without_overwriting(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "EXPORT_DIR", tmp_path)
+    payload = {"filename": "Demo meeting", "language": "Portuguese", "text": "Demo transcript."}
+    paths = {}
+    for extension in ("txt", "docx", "pdf"):
+        response = client.post("/api/export", json={**payload, "export_type": extension})
+        assert response.status_code == 200
+        paths[extension] = Path(response.json()["files"][0]["path"])
+        assert paths[extension].parent.resolve() == tmp_path.resolve()
+
+    assert "Demo transcript." in paths["txt"].read_text()
+    assert "Portuguese" in "\n".join(p.text for p in Document(paths["docx"]).paragraphs)
+    assert paths["pdf"].read_bytes().startswith(b"%PDF")
+    second = client.post("/api/export", json={**payload, "export_type": "txt", "text": "Revised."})
+    assert Path(second.json()["files"][0]["path"]) != paths["txt"]
+    assert "Demo transcript." in paths["txt"].read_text()
+    assert client.post("/api/export", json={"export_type": "txt"}).status_code == 400

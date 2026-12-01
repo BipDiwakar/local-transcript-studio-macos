@@ -8,8 +8,9 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
+from .exporters import docx_bytes, pdf_bytes, txt_bytes
 from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings
 from .media import (
     MediaError,
@@ -33,6 +35,8 @@ from .storage import (
     clear_session,
     delete_project,
     delete_vocab_profile,
+    export_folder,
+    export_path,
     invalidate_model_cache_scan,
     is_model_cached,
     list_projects,
@@ -144,6 +148,13 @@ class SettingsPayload(BaseModel):
     quality_label: str | None = None
     live_model: str | None = None
     mic_device_index: str | None = None
+
+
+class ExportPayload(BaseModel):
+    export_type: Literal["txt", "docx", "pdf"]
+    filename: str = "transcription"
+    language: str = "English"
+    text: str = ""
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -262,6 +273,28 @@ def api_save_settings(payload: SettingsPayload) -> dict[str, Any]:
     if device is not None and (not device.isascii() or not device.isdecimal()):
         raise HTTPException(status_code=400, detail="Select an available microphone.")
     return {"settings": save_settings(updates)}
+
+
+def _write_export(filename: str, extension: str, data: bytes) -> dict[str, str]:
+    dest = export_path(filename, extension)
+    while True:
+        try:
+            with dest.open("xb") as file:
+                file.write(data)
+            break
+        except FileExistsError:
+            dest = dest.with_name(f"{dest.stem}-{uuid.uuid4().hex[:8]}{dest.suffix}")
+    return {"type": extension, "name": dest.name, "path": str(dest)}
+
+
+@app.post("/api/export")
+def export_transcript(payload: ExportPayload) -> dict[str, Any]:
+    if not payload.text.strip():
+        raise HTTPException(status_code=400, detail="Nothing to export yet.")
+
+    writer = {"txt": txt_bytes, "docx": docx_bytes, "pdf": pdf_bytes}[payload.export_type]
+    data = writer(payload.filename, payload.language, payload.text, datetime.now())
+    return {"folder": str(export_folder()), "files": [_write_export(payload.filename, payload.export_type, data)]}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

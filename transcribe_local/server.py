@@ -43,6 +43,7 @@ from .storage import (
     rename_project,
     save_project,
     save_session,
+    save_settings,
     save_vocab_profile,
 )
 from .transcription import (
@@ -135,6 +136,14 @@ class ProjectRenamePayload(BaseModel):
 class VocabSavePayload(BaseModel):
     name: str
     terms: str
+
+
+class SettingsPayload(BaseModel):
+    engine: str | None = None
+    language_label: str | None = None
+    quality_label: str | None = None
+    live_model: str | None = None
+    mic_device_index: str | None = None
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -240,6 +249,19 @@ def api_save_vocab(payload: VocabSavePayload) -> dict[str, Any]:
 def api_delete_vocab(name: str) -> dict[str, Any]:
     with _VOCAB_LOCK:
         return {"profiles": delete_vocab_profile(name)}
+
+
+@app.post("/api/settings")
+def api_save_settings(payload: SettingsPayload) -> dict[str, Any]:
+    updates = payload.model_dump(exclude_none=True)
+    choices = {"engine": ENGINES, "language_label": LANGUAGES, "quality_label": QUALITY_PRESETS, "live_model": LIVE_MODELS}
+    for key, allowed in choices.items():
+        if key in updates and updates[key] not in allowed:
+            raise HTTPException(status_code=400, detail=f"Unknown setting for {key}.")
+    device = updates.get("mic_device_index")
+    if device is not None and (not device.isascii() or not device.isdecimal()):
+        raise HTTPException(status_code=400, detail="Select an available microphone.")
+    return {"settings": save_settings(updates)}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

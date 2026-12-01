@@ -96,3 +96,15 @@ def test_vocabulary_profiles_round_trip(client, tmp_path, monkeypatch):
     assert saved.json()["profiles"] == {"Demo terms": "Orchid, API"}
     assert client.get("/api/vocab").json() == saved.json()
     assert client.delete("/api/vocab/Demo%20terms").json() == {"profiles": {}}
+
+
+def test_settings_are_validated_and_restore_saved_defaults(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "SETTINGS_PATH", tmp_path / "settings.json")
+    response = client.post("/api/settings", json={"language_label": "Portuguese", "mic_device_index": "1"})
+    assert response.status_code == 200
+    settings = response.json()["settings"]
+    assert settings["language_label"] == "Portuguese"
+    assert settings["mic_device_index"] == "1"
+    assert client.post("/api/settings", json={"quality_label": "Unsupported"}).status_code == 400
+    assert client.post("/api/settings", json={"mic_device_index": "bad"}).status_code == 400
+    assert client.get("/api/bootstrap").json()["settings"] == settings

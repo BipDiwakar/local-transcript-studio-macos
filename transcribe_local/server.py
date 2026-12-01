@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -159,6 +160,10 @@ class ExportPayload(BaseModel):
     segments: list[dict[str, Any]] = []
 
 
+class ClipboardPayload(BaseModel):
+    text: str
+
+
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -312,6 +317,17 @@ def export_transcript(payload: ExportPayload) -> dict[str, Any]:
             data = documents[extension](payload.filename, payload.language, body, created_at)
         files.append(_write_export(payload.filename, extension, data))
     return {"folder": str(export_folder()), "files": files}
+
+
+@app.post("/api/clipboard")
+def copy_to_clipboard(payload: ClipboardPayload) -> dict[str, str]:
+    if not payload.text.strip():
+        raise HTTPException(status_code=400, detail="Nothing to copy.")
+    try:
+        subprocess.run(["pbcopy"], input=payload.text, text=True, capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HTTPException(status_code=503, detail="The Mac clipboard is unavailable.") from exc
+    return {"status": "copied"}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

@@ -146,3 +146,18 @@ def test_export_all_preserves_caption_timing(client, tmp_path, monkeypatch):
     assert "[00:02] Example caption." in paths["txt"].read_text()
     assert "00:00:02,500 --> 00:00:04,000" in paths["srt"].read_text()
     assert paths["vtt"].read_text().startswith("WEBVTT")
+
+
+def test_clipboard_preserves_text_and_reports_system_errors(client, monkeypatch):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs["input"]))
+        if len(calls) == 2:
+            raise OSError("clipboard unavailable")
+
+    monkeypatch.setattr(server.subprocess, "run", run)
+    assert client.post("/api/clipboard", json={"text": "  "}).status_code == 400
+    assert client.post("/api/clipboard", json={"text": "Olá\nHello"}).json() == {"status": "copied"}
+    assert calls == [(["pbcopy"], "Olá\nHello")]
+    assert client.post("/api/clipboard", json={"text": "Demo"}).status_code == 503

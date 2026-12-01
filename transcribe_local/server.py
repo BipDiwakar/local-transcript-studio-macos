@@ -33,11 +33,13 @@ from .media import (
     validate_extension,
 )
 from .storage import (
+    APP_SUPPORT_DIR,
     clear_session,
     delete_project,
     delete_vocab_profile,
     export_folder,
     export_path,
+    huggingface_cache_dir,
     invalidate_model_cache_scan,
     is_model_cached,
     list_projects,
@@ -162,6 +164,10 @@ class ExportPayload(BaseModel):
 
 class ClipboardPayload(BaseModel):
     text: str
+
+
+class OpenFolderPayload(BaseModel):
+    target: Literal["exports", "app_data", "models", "projects"] = "exports"
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -328,6 +334,23 @@ def copy_to_clipboard(payload: ClipboardPayload) -> dict[str, str]:
     except (OSError, subprocess.CalledProcessError) as exc:
         raise HTTPException(status_code=503, detail="The Mac clipboard is unavailable.") from exc
     return {"status": "copied"}
+
+
+@app.post("/api/open-folder")
+def open_folder(payload: OpenFolderPayload) -> dict[str, str]:
+    folders = {
+        "exports": export_folder,
+        "app_data": lambda: APP_SUPPORT_DIR,
+        "models": huggingface_cache_dir,
+        "projects": lambda: APP_SUPPORT_DIR / "projects",
+    }
+    try:
+        target = folders[payload.target]()
+        target.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["open", str(target)], capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HTTPException(status_code=503, detail="Could not open the folder in Finder.") from exc
+    return {"opened": str(target)}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

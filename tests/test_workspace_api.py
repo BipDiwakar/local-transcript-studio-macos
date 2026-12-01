@@ -161,3 +161,15 @@ def test_clipboard_preserves_text_and_reports_system_errors(client, monkeypatch)
     assert client.post("/api/clipboard", json={"text": "Olá\nHello"}).json() == {"status": "copied"}
     assert calls == [(["pbcopy"], "Olá\nHello")]
     assert client.post("/api/clipboard", json={"text": "Demo"}).status_code == 503
+
+
+def test_show_in_finder_is_limited_to_app_folders(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "APP_SUPPORT_DIR", tmp_path)
+    calls = []
+    monkeypatch.setattr(server.subprocess, "run", lambda command, **kwargs: calls.append(command))
+    project_dir = tmp_path / "projects"
+    response = client.post("/api/open-folder", json={"target": "projects"})
+    assert response.json() == {"opened": str(project_dir)}
+    assert project_dir.is_dir()
+    assert client.post("/api/open-folder", json={"target": "custom", "path": str(tmp_path)}).status_code == 422
+    assert calls == [["open", str(project_dir)]]

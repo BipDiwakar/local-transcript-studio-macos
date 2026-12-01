@@ -29,7 +29,14 @@ from .media import (
     probe_audio_stream,
     validate_extension,
 )
-from .storage import invalidate_model_cache_scan, is_model_cached, load_session, load_settings, load_vocab_profiles
+from .storage import (
+    invalidate_model_cache_scan,
+    is_model_cached,
+    load_session,
+    load_settings,
+    load_vocab_profiles,
+    save_session,
+)
 from .transcription import (
     CancelledTranscriptionError,
     build_hotwords,
@@ -86,6 +93,17 @@ class TranscribeRequest(BaseModel):
     normalize: bool | None = None
 
 
+class SessionPayload(BaseModel):
+    transcript_text: str = ""
+    source_filename: str = ""
+    selected_language_label: str = "English"
+    segments: list[dict[str, Any]] = []
+    key_terms: str = ""
+    project_name: str = ""
+    current_project_file: str = ""
+    notes_text: str = ""
+
+
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -101,6 +119,11 @@ async def check_request_origin(request: Request, call_next):
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/api/session")
+def update_session(payload: SessionPayload) -> dict[str, Any]:
+    return save_session(payload.model_dump())
 
 
 def _preset_payload() -> list[dict[str, Any]]:

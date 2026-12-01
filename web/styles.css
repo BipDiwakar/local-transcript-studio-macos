@@ -681,3 +681,39 @@ textarea {
 .checkbox-row input {
   inline-size: auto;
 }
+
+
+/* Processing Card (Stage 1C) */
+.processing-card {
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  border-radius: 12px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.processing-head,
+.processing-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.progress-bar-track {
+  block-size: 7px;
+  border-radius: 999px;
+  background: rgba(244, 239, 232, 0.08);
+  overflow: hidden;
+}
+
+.progress-bar-fill {
+  block-size: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  transition: width 160ms ease;
+}
+
+
+.processing-preview { white-space: pre-wrap; overflow-wrap: anywhere; }

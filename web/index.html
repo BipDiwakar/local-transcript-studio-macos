@@ -136,6 +136,21 @@
                 Transcribe File
               </button>
             </form>
+            <!-- Active Transcription Progress (Stage 1C) -->
+            <div class="processing-card" id="processing-card" hidden>
+              <div class="processing-head">
+                <strong id="processing-file-label">Transcribing…</strong>
+                <span class="badge" id="processing-pct">0%</span>
+              </div>
+              <div class="progress-bar-track" id="tx-progress-track" role="progressbar" aria-label="Transcription progress" aria-valuenow="0">
+                <div class="progress-bar-fill" id="tx-progress-fill" style="width: 0%"></div>
+              </div>
+              <div class="processing-foot">
+                <span class="muted" id="tx-progress-stage" role="status">Preparing audio…</span>
+                <button type="button" class="btn btn-danger btn-sm" id="cancel-tx-btn">Cancel</button>
+              </div>
+            </div>
+            <pre id="processing-preview" class="processing-preview" hidden></pre>
           </div>
         </div>
       </section>

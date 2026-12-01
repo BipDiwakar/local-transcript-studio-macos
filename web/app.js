@@ -44,6 +44,12 @@
     }
   }
 
+  const jsonPost = (body) => ({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
   function wireSidebar() {
     const setCollapsed = (closed, moveFocus = true) => {
       $("app-shell").classList.toggle("sidebar-collapsed", closed);
@@ -59,6 +65,9 @@
     const processing = stage === "processing";
     $("dropzone").hidden = processing || Boolean(state.media);
     $("source-card").hidden = processing || !state.media;
+    $("transcribe-form").hidden = processing;
+    $("processing-card").hidden = !processing;
+    if (processing) $("processing-preview").hidden = true;
     $("transcribe-btn").hidden = !state.media || processing;
     $("transcribe-btn").disabled = !state.bootstrap;
   }
@@ -200,11 +209,107 @@
     });
   }
 
+  async function startTranscription(overrides = {}) {
+    if (!state.media || state.stage === "processing" || !state.bootstrap) return;
+    const returnStage = state.stage;
+    const options = {
+      media_id: state.media.media_id,
+      language_label: $("tx-language").value,
+      quality_label: $("tx-quality").value,
+      engine: $("tx-engine").value,
+      key_terms: $("tx-key-terms").value,
+      normalize: $("tx-normalize").checked,
+      ...overrides,
+    };
+    $("processing-file-label").textContent = "Transcribing " + state.media.name;
+    $("cancel-tx-btn").disabled = true;
+    setProgress({ progress: 0, stage: "Preparing audio" });
+    showStage("processing");
+    try {
+      const job = await api("/api/transcribe/start", jsonPost(options));
+      state.activeJobId = job.job_id;
+      $("cancel-tx-btn").disabled = false;
+      watchTranscription(job.job_id, returnStage);
+    } catch (error) {
+      showStage(returnStage);
+      showToast(error.message, { isError: true });
+    }
+  }
+
+  function setProgress(data) {
+    const pct = Math.max(0, Math.min(100, Math.round((data.progress || 0) * 100)));
+    $("tx-progress-fill").style.width = pct + "%";
+    $("tx-progress-track").setAttribute("aria-valuenow", pct);
+    $("processing-pct").textContent = pct + "%";
+    $("tx-progress-stage").textContent = data.stage || "Working";
+  }
+
+  function watchTranscription(jobId, returnStage) {
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(protocol + "//" + location.host + "/api/transcribe/ws/" + jobId);
+    let failures = 0;
+    function receive(data) {
+      if (state.activeJobId !== jobId) return;
+      setProgress(data);
+      if (!["completed", "cancelled", "failed"].includes(data.status)) return;
+      state.activeJobId = null;
+      socket.close();
+      if (data.status === "completed" && data.result) {
+        completeTranscription(data.result);
+      } else {
+        showStage(returnStage);
+        const cancelled = data.status === "cancelled";
+        showToast(cancelled ? "Transcription cancelled" : data.error || "Transcription failed", { isError: !cancelled });
+      }
+    }
+    socket.onmessage = (event) => receive(JSON.parse(event.data));
+    socket.onclose = async function poll() {
+      if (state.activeJobId !== jobId) return;
+      try {
+        receive(await api("/api/transcribe/status/" + jobId));
+        failures = 0;
+      } catch (error) {
+        if (++failures >= 3) {
+          state.activeJobId = null;
+          showStage(returnStage);
+          showToast(error.message, { isError: true });
+        }
+      }
+      if (state.activeJobId === jobId) setTimeout(poll, 750);
+    };
+  }
+
+  function wireProcessing() {
+    $("transcribe-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      startTranscription();
+    });
+    $("cancel-tx-btn").addEventListener("click", async () => {
+      const id = state.activeJobId;
+      if (!id) return;
+      $("cancel-tx-btn").disabled = true;
+      try {
+        await api("/api/transcribe/cancel/" + id, { method: "POST" });
+      } catch (error) {
+        $("cancel-tx-btn").disabled = false;
+        showToast(error.message, { isError: true });
+      }
+    });
+  }
+
+  function completeTranscription(result) {
+    showStage("intake");
+    $("processing-preview").textContent = result.text;
+    $("processing-preview").hidden = false;
+    showToast("Transcription complete");
+  }
+
   async function init() {
     wireSidebar();
     wireUpload();
     showStage("intake");
     wireSettings();
+    wireProcessing();
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
     showStage("intake");

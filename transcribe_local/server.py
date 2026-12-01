@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
-from .formatting import reliability_warnings
+from .formatting import cleanup_transcript, refine_transcript_format, reliability_warnings
 from .media import (
     MediaError,
     analyze_audio,
@@ -105,6 +105,10 @@ class SessionPayload(BaseModel):
     notes_text: str = ""
 
 
+class TextTransformPayload(BaseModel):
+    text: str
+
+
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -131,6 +135,16 @@ def update_session(payload: SessionPayload) -> dict[str, Any]:
 def reset_session() -> dict[str, str]:
     clear_session()
     return {"status": "cleared"}
+
+
+@app.post("/api/text/clean")
+def clean_text(payload: TextTransformPayload) -> dict[str, str]:
+    return {"text": cleanup_transcript(payload.text)}
+
+
+@app.post("/api/text/format")
+def format_text(payload: TextTransformPayload) -> dict[str, str]:
+    return {"text": refine_transcript_format(payload.text)}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

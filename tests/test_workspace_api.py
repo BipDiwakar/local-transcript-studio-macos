@@ -30,3 +30,13 @@ def test_reset_is_idempotent_and_preserves_saved_projects(client, tmp_path, monk
         assert client.post("/api/session/clear").json() == {"status": "cleared"}
     assert not session.exists()
     assert storage.load_project(project["file"])["transcript_text"] == "Saved copy."
+
+
+def test_cleanup_and_format_are_non_destructive(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "SESSION_PATH", tmp_path / "session.json")
+    original = "Um, we can test the API today."
+    client.post("/api/session", json={"transcript_text": original})
+    assert client.post("/api/text/clean", json={"text": original}).json()["text"] == "we can test the API today."
+    formatted = client.post("/api/text/format", json={"text": "we can test the API today."}).json()["text"]
+    assert formatted == "We can test the API today."
+    assert storage.load_session()["transcript_text"] == original

@@ -178,15 +178,53 @@
 
           <!-- Native Popover Menu for Tools -->
           <div id="tools-popover" popover class="tools-menu">
+            <button type="button" class="menu-action" id="tool-find-btn">
+              <span>Find &amp; Replace</span><kbd>⌘F</kbd>
+            </button>
+            <button type="button" class="menu-action" id="tool-clean-btn">
+              <span>Clean Fillers (um, uh)</span>
+            </button>
+            <button type="button" class="menu-action" id="tool-format-btn">
+              <span>Format Paragraphs</span>
+            </button>
+            <hr class="menu-sep" />
             <button type="button" class="menu-action" id="tool-save-btn">
               <span>Save to Projects</span><kbd>⌘S</kbd>
             </button>
+            <div id="tool-retry-group" hidden>
+              <hr class="menu-sep" />
+              <button type="button" class="menu-action" id="retry-english-btn">
+                <span>Retry as English</span>
+              </button>
+              <button type="button" class="menu-action" id="retry-high-btn">
+                <span>Retry High Accuracy</span>
+              </button>
+            </div>
+            <hr class="menu-sep" />
             <button type="button" class="menu-action is-danger" id="clear-workspace-btn">
               <span>Discard Draft</span>
             </button>
           </div>
 
           <div class="warning-banner" id="warning-banner" role="status" hidden></div>
+
+          <search class="find-bar" id="find-bar" hidden>
+            <div class="find-bar-inner">
+              <div class="find-inputs">
+                <label for="find-input" class="visually-hidden">Find text</label>
+                <input type="search" id="find-input" placeholder="Find in transcript…" autocorrect="off" autocapitalize="none" spellcheck="false" />
+                <label for="replace-input" class="visually-hidden">Replace with</label>
+                <input type="text" id="replace-input" placeholder="Replace with…" autocorrect="off" autocapitalize="none" spellcheck="false" />
+                <span class="find-count" id="find-count">0 matches</span>
+              </div>
+              <div class="find-buttons">
+                <button type="button" class="btn btn-ghost btn-xs" id="find-next-btn">Next</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="replace-one-btn">Replace</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="replace-all-btn">Replace All</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="close-find-btn">Done</button>
+              </div>
+            </div>
+          </search>
 
           <div class="stage-body">
             <div class="reading-column">

@@ -1002,3 +1002,48 @@ dialog::backdrop {
   gap: 8px;
   margin-block-start: 8px;
 }
+
+
+.find-bar,
+.export-drawer {
+  padding: 10px 20px;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.find-bar-inner,
+.export-drawer-inner {
+  max-inline-size: 860px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.find-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-inline-size: 260px;
+}
+
+.find-inputs input {
+  max-inline-size: 210px;
+}
+
+.find-count {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.find-buttons,
+.export-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

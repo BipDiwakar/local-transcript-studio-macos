@@ -331,9 +331,11 @@
       if (player.getAttribute("src") !== state.media.audio_url) {
         player.setAttribute("src", state.media.audio_url);
       }
+      $("tool-retry-group").hidden = false;
     } else {
       dock.hidden = true;
       player.removeAttribute("src");
+      $("tool-retry-group").hidden = true;
     }
   }
 
@@ -523,6 +525,101 @@
     });
   }
 
+  function wireTools() {
+    const hideTools = () => $("tools-popover").hidePopover();
+    const openFind = () => {
+      $("find-bar").hidden = false;
+      $("find-input").focus();
+    };
+    $("tool-find-btn").addEventListener("click", () => {
+      hideTools();
+      openFind();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (state.stage === "workspace" && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        openFind();
+      }
+    });
+    for (const [id, action, label] of [
+      ["tool-clean-btn", "clean", "Removed filler hesitations"],
+      ["tool-format-btn", "format", "Formatted paragraphs"],
+    ]) {
+      $(id).addEventListener("click", async () => {
+        hideTools();
+        const text = state.session.transcript_text;
+        if (!text.trim()) return;
+        try {
+          const result = await api("/api/text/" + action, jsonPost({ text }));
+          if (state.session.transcript_text !== text) return;
+          setTranscriptState(result.text);
+          showToast(label);
+        } catch (error) {
+          showToast(error.message, { isError: true });
+        }
+      });
+    }
+    $("retry-english-btn").addEventListener("click", () => {
+      hideTools();
+      startTranscription({ language_label: "English" });
+    });
+    $("retry-high-btn").addEventListener("click", () => {
+      hideTools();
+      startTranscription({ quality_label: "High Accuracy" });
+    });
+
+    const input = $("find-input");
+    const editor = $("transcript-editor");
+    function matcher() {
+      const term = input.value;
+      if (!term) return null;
+      return new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+    }
+    function refreshFind() {
+      const regex = matcher();
+      const count = regex ? Array.from(editor.value.matchAll(regex)).length : 0;
+      $("find-count").textContent = count + (count === 1 ? " match" : " matches");
+    }
+    input.addEventListener("input", refreshFind);
+    editor.addEventListener("input", refreshFind);
+    $("close-find-btn").addEventListener("click", () => {
+      $("find-bar").hidden = true;
+      $("tools-menu-btn").focus();
+    });
+    $("find-next-btn").addEventListener("click", () => {
+      const regex = matcher();
+      if (!regex) return;
+      regex.lastIndex = editor.selectionEnd;
+      const match = regex.exec(editor.value) || regex.exec(editor.value);
+      if (match) {
+        editor.focus();
+        editor.setSelectionRange(match.index, match.index + match[0].length);
+      }
+    });
+    $("replace-one-btn").addEventListener("click", () => {
+      const regex = matcher();
+      if (!regex) return;
+      const { selectionStart: start, selectionEnd: end, value } = editor;
+      if (value.slice(start, end).match(regex)?.[0] !== value.slice(start, end)) {
+        $("find-next-btn").click();
+        return;
+      }
+      const replacement = $("replace-input").value;
+      setTranscriptState(value.slice(0, start) + replacement + value.slice(end));
+      editor.setSelectionRange(start + replacement.length, start + replacement.length);
+      refreshFind();
+    });
+    $("replace-all-btn").addEventListener("click", () => {
+      const regex = matcher();
+      if (!regex) return;
+      setTranscriptState(editor.value.replace(regex, () => $("replace-input").value));
+      refreshFind();
+    });
+    document.querySelectorAll(".seg-btn").forEach((button) => {
+      button.addEventListener("click", () => $("find-bar").hidden = true);
+    });
+  }
+
   async function init() {
     wireSidebar();
     wireUpload();
@@ -535,6 +632,7 @@
       state.session.key_terms = event.target.value;
       editorChanged();
     });
+    wireTools();
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
     state.session = { ...emptySession(), ...(data.session || {}) };

@@ -38,6 +38,8 @@ from .storage import (
     load_session,
     load_settings,
     load_vocab_profiles,
+    rename_project,
+    save_project,
     save_session,
 )
 from .transcription import (
@@ -83,6 +85,7 @@ TEMP_MEDIA_ROOT = Path(_TEMP_MEDIA.name)
 _MEDIA_STORE: dict[str, UploadedMedia] = {}
 _JOBS: dict[str, TranscriptionJob] = {}
 _STATE_LOCK = threading.Lock()
+_PROJECTS_LOCK = threading.Lock()
 _INFERENCE_SLOT = threading.Lock()
 _TERMINAL_STATES = {"completed", "cancelled", "failed"}
 
@@ -109,6 +112,20 @@ class SessionPayload(BaseModel):
 
 class TextTransformPayload(BaseModel):
     text: str
+
+
+class ProjectSavePayload(BaseModel):
+    name: str
+    transcript_text: str = ""
+    source_filename: str = ""
+    selected_language_label: str = "English"
+    segments: list[dict[str, Any]] = []
+    key_terms: str = ""
+    notes_text: str = ""
+
+
+class ProjectRenamePayload(BaseModel):
+    name: str
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -167,6 +184,25 @@ def api_load_project(project_file: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Project not found.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="The saved project is not valid.") from exc
+
+
+@app.post("/api/projects")
+def api_save_project(payload: ProjectSavePayload) -> dict[str, Any]:
+    with _PROJECTS_LOCK:
+        return save_project(payload.name, payload.model_dump())
+
+
+@app.patch("/api/projects/{project_file}")
+def api_rename_project(project_file: str, payload: ProjectRenamePayload) -> dict[str, Any]:
+    try:
+        with _PROJECTS_LOCK:
+            return rename_project(project_file, payload.name)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Project not found.") from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail="A project with that name already exists.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _preset_payload() -> list[dict[str, Any]]:

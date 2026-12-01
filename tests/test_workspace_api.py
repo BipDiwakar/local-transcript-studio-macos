@@ -63,3 +63,16 @@ def test_list_and_open_projects_with_sample_data(client, tmp_path, monkeypatch):
     assert listed[0]["segment_count"] == 1
     assert client.get(f"/api/projects/{project['file']}").json()["segments"] == segments
     assert client.get("/api/projects/missing.json").status_code == 404
+
+
+def test_save_and_rename_projects_handle_name_collisions(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "PROJECTS_DIR", tmp_path / "projects")
+    first = client.post("/api/projects", json={"name": "First", "transcript_text": "A"}).json()
+    second = client.post("/api/projects", json={"name": "Second", "transcript_text": "B"}).json()
+    url = f"/api/projects/{first['file']}"
+    assert client.patch(url, json={"name": "Second"}).status_code == 409
+    assert client.get(f"/api/projects/{second['file']}").json()["transcript_text"] == "B"
+    renamed = client.patch(url, json={"name": "Revised"}).json()
+    assert renamed["file"] == "Revised.json"
+    assert client.get(url).status_code == 404
+    assert client.get("/api/projects/Revised.json").json()["transcript_text"] == "A"

@@ -259,6 +259,8 @@ def rename_project(project_file: str, new_name: str) -> dict[str, Any]:
     payload["saved_at"] = datetime.now().isoformat(timespec="seconds")
 
     new_path = project_path(clean_name)
+    if new_path != old_path and new_path.exists():
+        raise FileExistsError(new_path.name)
     _atomic_write_json(new_path, payload)
     if new_path.resolve() != old_path.resolve() and old_path.exists():
         old_path.unlink()

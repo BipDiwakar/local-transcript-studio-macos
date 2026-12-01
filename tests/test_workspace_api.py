@@ -173,3 +173,19 @@ def test_show_in_finder_is_limited_to_app_folders(client, tmp_path, monkeypatch)
     assert project_dir.is_dir()
     assert client.post("/api/open-folder", json={"target": "custom", "path": str(tmp_path)}).status_code == 422
     assert calls == [["open", str(project_dir)]]
+
+
+def test_storage_reports_runtime_separately_and_lists_cached_models(client, tmp_path, monkeypatch):
+    app_support = tmp_path / "app"
+    runtime = app_support / "runtime"
+    runtime.mkdir(parents=True)
+    (app_support / "draft.json").write_bytes(b"x" * 100)
+    (runtime / "runtime-data").write_bytes(b"x" * 200)
+    monkeypatch.setattr(server, "APP_SUPPORT_DIR", app_support)
+    monkeypatch.setattr(server, "RUNTIME_DIR", runtime)
+    monkeypatch.setattr(server, "huggingface_cache_dir", lambda: tmp_path / "model-cache")
+    monkeypatch.setattr(server, "model_cache_entries", lambda: [{"id": "test-model", "size": 20}])
+    data = client.get("/api/storage").json()
+    assert data["metrics"]["user_data_human"] == server.human_size(100)
+    assert data["metrics"]["runtime_human"] == server.human_size(200)
+    assert data["models"] == [{"id": "test-model", "size": 20, "size_human": server.human_size(20)}]

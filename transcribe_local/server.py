@@ -34,9 +34,11 @@ from .media import (
 )
 from .storage import (
     APP_SUPPORT_DIR,
+    RUNTIME_DIR,
     clear_session,
     delete_project,
     delete_vocab_profile,
+    directory_size,
     export_folder,
     export_path,
     huggingface_cache_dir,
@@ -47,6 +49,7 @@ from .storage import (
     load_session,
     load_settings,
     load_vocab_profiles,
+    model_cache_entries,
     rename_project,
     save_project,
     save_session,
@@ -351,6 +354,23 @@ def open_folder(payload: OpenFolderPayload) -> dict[str, str]:
     except (OSError, subprocess.CalledProcessError) as exc:
         raise HTTPException(status_code=503, detail="Could not open the folder in Finder.") from exc
     return {"opened": str(target)}
+
+
+@app.get("/api/storage")
+def api_storage() -> dict[str, Any]:
+    runtime_bytes = directory_size(RUNTIME_DIR)
+    user_data_bytes = max(directory_size(APP_SUPPORT_DIR) - runtime_bytes, 0)
+    entries = model_cache_entries()
+    model_bytes = sum(int(entry["size"]) for entry in entries)
+    return {
+        "metrics": {
+            "user_data_human": human_size(user_data_bytes),
+            "runtime_human": human_size(runtime_bytes),
+            "models_human": human_size(model_bytes),
+            "hf_total_human": human_size(directory_size(huggingface_cache_dir())),
+        },
+        "models": [{**entry, "size_human": human_size(int(entry["size"]))} for entry in entries],
+    }
 
 
 def _preset_payload() -> list[dict[str, Any]]:

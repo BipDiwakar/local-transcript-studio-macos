@@ -16,6 +16,16 @@ def test_health():
         assert client.get("/api/health").json() == {"status": "ok"}
 
 
+def test_studio_assets_are_served_without_shadowing_api_routes():
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        page = client.get("/")
+        assert page.status_code == 200 and "Local Transcript Studio" in page.text
+        assert client.get("/styles.css").status_code == 200
+        assert client.get("/app.js").status_code == 200
+        assert client.get("/assets/app_logo.png").content.startswith(b"\x89PNG")
+        assert client.get("/api/health").json() == {"status": "ok"}
+
+
 def test_rejects_nonlocal_hosts_and_cross_origin_browser_requests():
     with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get("/api/health", headers={"Host": "outside.invalid"}).status_code == 400

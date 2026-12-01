@@ -16,6 +16,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ValidationError
+from starlette.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
@@ -858,3 +859,8 @@ async def live_ws(websocket: WebSocket) -> None:
             await asyncio.gather(receiver, sender, return_exceptions=True)
         finally:
             await stop_capture()
+
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+app.mount("/assets", StaticFiles(directory=_PROJECT_ROOT / "assets"), name="assets")
+app.mount("/", StaticFiles(directory=_PROJECT_ROOT / "web", html=True), name="web")

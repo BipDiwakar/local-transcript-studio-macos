@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>Local Transcript Studio</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-top">
+        <div class="brand">
+          <img src="/assets/app_logo.png" alt="" class="brand-logo" width="30" height="30" />
+          <div class="brand-text">
+            <strong>Local Transcript</strong>
+            <span>Offline Studio</span>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="collapse-sidebar-btn" aria-controls="sidebar" aria-expanded="true" title="Hide sidebar" aria-label="Hide sidebar">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="nav-list" aria-label="Studio sections">
+        <div class="nav-group-label">Create</div>
+        <button type="button" class="nav-item is-active" data-page="transcribe" aria-current="page">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 8.5V7.5M5.5 11V5M8 13V3M10.5 10.5V5.5M13 8.5V7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <span>Transcribe</span>
+        </button>
+      </nav>
+    </aside>
+
+    <main class="main-area" id="main-area">
+      <button type="button" class="floating-menu-btn" id="expand-sidebar-btn" aria-controls="sidebar" aria-expanded="false" hidden aria-label="Show sidebar" title="Show sidebar">
+        ☰ Studio
+      </button>
+
+      <!-- PAGE: TRANSCRIBE (PROGRESSIVE STAGES) -->
+      <section class="page is-active" id="page-transcribe" aria-label="Transcribe studio">
+
+        <!-- STAGE 1: CENTERED INTAKE & PROCESSING -->
+        <div class="intake-shell scroller" id="stage-intake">
+          <div class="intake-card">
+            <header class="intake-header">
+              <h1>Transcribe audio or video</h1>
+              <p class="muted">Private, offline Whisper studio running locally on your Mac.</p>
+            </header>
+
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-region" role="region" aria-label="Notifications" class="toast-region">
+    <div id="toast-live" aria-live="polite" class="visually-hidden"></div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

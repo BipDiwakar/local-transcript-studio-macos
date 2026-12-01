@@ -32,6 +32,7 @@ from .media import (
 from .storage import (
     clear_session,
     delete_project,
+    delete_vocab_profile,
     invalidate_model_cache_scan,
     is_model_cached,
     list_projects,
@@ -42,6 +43,7 @@ from .storage import (
     rename_project,
     save_project,
     save_session,
+    save_vocab_profile,
 )
 from .transcription import (
     CancelledTranscriptionError,
@@ -87,6 +89,7 @@ _MEDIA_STORE: dict[str, UploadedMedia] = {}
 _JOBS: dict[str, TranscriptionJob] = {}
 _STATE_LOCK = threading.Lock()
 _PROJECTS_LOCK = threading.Lock()
+_VOCAB_LOCK = threading.Lock()
 _INFERENCE_SLOT = threading.Lock()
 _TERMINAL_STATES = {"completed", "cancelled", "failed"}
 
@@ -127,6 +130,11 @@ class ProjectSavePayload(BaseModel):
 
 class ProjectRenamePayload(BaseModel):
     name: str
+
+
+class VocabSavePayload(BaseModel):
+    name: str
+    terms: str
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -213,6 +221,25 @@ def api_delete_project(project_file: str) -> dict[str, bool]:
     if not deleted:
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"deleted": True}
+
+
+@app.get("/api/vocab")
+def api_list_vocab() -> dict[str, Any]:
+    return {"profiles": load_vocab_profiles()}
+
+
+@app.post("/api/vocab")
+def api_save_vocab(payload: VocabSavePayload) -> dict[str, Any]:
+    if not payload.name.strip() or not payload.terms.strip():
+        raise HTTPException(status_code=400, detail="Both profile name and terms are required.")
+    with _VOCAB_LOCK:
+        return {"profiles": save_vocab_profile(payload.name, payload.terms)}
+
+
+@app.delete("/api/vocab/{name}")
+def api_delete_vocab(name: str) -> dict[str, Any]:
+    with _VOCAB_LOCK:
+        return {"profiles": delete_vocab_profile(name)}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

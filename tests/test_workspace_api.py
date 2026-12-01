@@ -87,3 +87,12 @@ def test_delete_project_removes_only_that_saved_copy(client, tmp_path, monkeypat
     assert client.delete("/api/projects/Example.json").status_code == 404
     assert client.get("/api/projects").json()["projects"] == []
     assert storage.load_session()["transcript_text"] == "Unsaved draft."
+
+
+def test_vocabulary_profiles_round_trip(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "VOCAB_PATH", tmp_path / "vocab.json")
+    assert client.post("/api/vocab", json={"name": " ", "terms": "API"}).status_code == 400
+    saved = client.post("/api/vocab", json={"name": " Demo terms ", "terms": "Orchid, API"})
+    assert saved.json()["profiles"] == {"Demo terms": "Orchid, API"}
+    assert client.get("/api/vocab").json() == saved.json()
+    assert client.delete("/api/vocab/Demo%20terms").json() == {"profiles": {}}

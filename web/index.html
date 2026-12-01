@@ -150,8 +150,46 @@
                 <button type="button" class="btn btn-danger btn-sm" id="cancel-tx-btn">Cancel</button>
               </div>
             </div>
-            <pre id="processing-preview" class="processing-preview" hidden></pre>
           </div>
+        </div>
+        <!-- STAGE 2: FOCUSED TRANSCRIPT STUDIO WORKSPACE (ONLY SHOWN WHEN TRANSCRIPT EXISTS) -->
+        <div class="workspace-shell" id="stage-workspace" hidden>
+          <header class="stage-toolbar">
+            <div class="toolbar-left">
+              <button type="button" class="btn btn-ghost btn-sm" id="new-transcription-btn" title="Start a new transcription">
+                ← New
+              </button>
+              <div class="doc-identity">
+                <strong class="doc-title" id="stage-project-title">Untitled Draft</strong>
+                <span class="doc-meta" id="stage-meta">Ready</span>
+              </div>
+            </div>
+
+            <div class="toolbar-right">
+              <button type="button" class="btn btn-secondary btn-sm" id="copy-btn">Copy</button>
+            </div>
+          </header>
+
+          <div class="warning-banner" id="warning-banner" role="status" hidden></div>
+
+          <div class="stage-body">
+            <div class="reading-column">
+              <div class="stage-pane is-active" id="pane-editor">
+                <label for="transcript-editor" class="visually-hidden">Transcript editor</label>
+                <textarea id="transcript-editor" class="transcript-textarea scroller"
+                  placeholder="Transcript text…"></textarea>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- Slim Bottom Audio Playback Dock (shown when source media is loaded) -->
+          <footer class="audio-dock" id="workspace-audio-dock" hidden>
+            <div class="audio-dock-inner">
+              <span class="audio-dock-name" id="dock-audio-name"></span>
+              <audio id="workspace-audio-player" controls preload="metadata" class="audio-player dock-player"></audio>
+            </div>
+          </footer>
         </div>
       </section>
     </main>

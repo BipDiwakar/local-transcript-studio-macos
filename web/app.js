@@ -1,7 +1,13 @@
 (() => {
 
+  const emptySession = () => ({
+    transcript_text: "", source_filename: "", selected_language_label: "English", segments: [],
+    key_terms: "", project_name: "", current_project_file: "", notes_text: "",
+  });
+
   const state = {
     stage: "intake", media: null, uploading: false, bootstrap: null, activeJobId: null,
+    session: emptySession(), lastRunInfo: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -67,9 +73,12 @@
     $("source-card").hidden = processing || !state.media;
     $("transcribe-form").hidden = processing;
     $("processing-card").hidden = !processing;
-    if (processing) $("processing-preview").hidden = true;
     $("transcribe-btn").hidden = !state.media || processing;
     $("transcribe-btn").disabled = !state.bootstrap;
+    const workspace = stage === "workspace";
+    $("stage-intake").hidden = workspace;
+    $("stage-workspace").hidden = !workspace;
+    if (workspace) syncWorkspaceAudioDock();
   }
 
   async function handleFileUpload(file) {
@@ -298,10 +307,86 @@
   }
 
   function completeTranscription(result) {
-    showStage("intake");
-    $("processing-preview").textContent = result.text;
-    $("processing-preview").hidden = false;
+    state.session = {
+      ...emptySession(), source_filename: result.source_filename,
+      selected_language_label: result.selected_language_label, key_terms: $("tx-key-terms").value,
+    };
+    state.lastRunInfo = (result.detected_language || $("tx-language").value) + " · " + result.elapsed_sec + "s";
+    $("warning-banner").textContent = (result.warnings || []).join(" ");
+    $("warning-banner").hidden = !result.warnings?.length;
+    setTranscriptState(result.text, result.segments);
+    showStage("workspace");
+    $("transcript-editor").focus();
     showToast("Transcription complete");
+  }
+
+  function syncWorkspaceAudioDock() {
+    const dock = $("workspace-audio-dock");
+    const player = $("workspace-audio-player");
+    if (state.media?.audio_url) {
+      dock.hidden = false;
+      $("dock-audio-name").textContent = state.media.name;
+      if (player.getAttribute("src") !== state.media.audio_url) {
+        player.setAttribute("src", state.media.audio_url);
+      }
+    } else {
+      dock.hidden = true;
+      player.removeAttribute("src");
+    }
+  }
+
+  function updateStageMeta() {
+    const text = state.session.transcript_text || "";
+    const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+    const mins = words ? Math.max(1, Math.round(words / 145)) : 0;
+
+    $("stage-project-title").textContent =
+      state.session.project_name || state.session.source_filename || "Untitled Draft";
+
+    const parts = [];
+    if (words) parts.push(`${words.toLocaleString()} words · ~${mins} min read`);
+    if (state.session.segments?.length) parts.push(`${state.session.segments.length} segments`);
+    if (state.lastRunInfo) parts.push(state.lastRunInfo);
+    $("stage-meta").textContent = parts.join(" · ") || "Ready";
+
+    const hasText = Boolean(text.trim());
+    $("copy-btn").disabled = !hasText;
+  }
+
+  function setTranscriptState(text, segments = state.session.segments, { save = true } = {}) {
+    state.session.transcript_text = text;
+    state.session.segments = segments || [];
+    $("transcript-editor").value = text;
+    updateStageMeta();
+    if (save) editorChanged();
+  }
+
+  function editorChanged() {}
+
+  function wireEditor() {
+    $("new-transcription-btn").addEventListener("click", () => {
+      state.media = null;
+      renderFile();
+      showStage("intake");
+      $("browse-file-btn").focus();
+    });
+    $("transcript-editor").addEventListener("input", (event) => {
+      state.session.transcript_text = event.target.value;
+      updateStageMeta();
+      editorChanged();
+    });
+    $("copy-btn").addEventListener("click", async () => {
+      try {
+        try {
+          await api("/api/clipboard", jsonPost({ text: state.session.transcript_text }));
+        } catch {
+          await navigator.clipboard.writeText(state.session.transcript_text);
+        }
+        showToast("Copied transcript");
+      } catch (error) {
+        showToast(error.message, { isError: true });
+      }
+    });
   }
 
   async function init() {
@@ -310,6 +395,7 @@
     showStage("intake");
     wireSettings();
     wireProcessing();
+    wireEditor();
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
     showStage("intake");

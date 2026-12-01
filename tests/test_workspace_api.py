@@ -17,3 +17,16 @@ def test_draft_is_restored_through_bootstrap(client, tmp_path, monkeypatch):
     assert saved.status_code == 200
     recovered = client.get("/api/bootstrap").json()["session"]
     assert all(recovered[key] == value for key, value in draft.items())
+
+
+def test_reset_is_idempotent_and_preserves_saved_projects(client, tmp_path, monkeypatch):
+    session = tmp_path / "session.json"
+    monkeypatch.setattr(storage, "SESSION_PATH", session)
+    monkeypatch.setattr(storage, "PROJECTS_DIR", tmp_path / "projects")
+    project = storage.save_project("Example", {"transcript_text": "Saved copy."})
+    client.post("/api/session", json={"transcript_text": "Unsaved draft."})
+    assert session.exists()
+    for _ in range(2):
+        assert client.post("/api/session/clear").json() == {"status": "cleared"}
+    assert not session.exists()
+    assert storage.load_project(project["file"])["transcript_text"] == "Saved copy."

@@ -30,6 +30,7 @@ from .media import (
     validate_extension,
 )
 from .storage import (
+    clear_session,
     invalidate_model_cache_scan,
     is_model_cached,
     load_session,
@@ -124,6 +125,12 @@ def health() -> dict[str, str]:
 @app.post("/api/session")
 def update_session(payload: SessionPayload) -> dict[str, Any]:
     return save_session(payload.model_dump())
+
+
+@app.post("/api/session/clear")
+def reset_session() -> dict[str, str]:
+    clear_session()
+    return {"status": "cleared"}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

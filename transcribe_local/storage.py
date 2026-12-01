@@ -361,7 +361,7 @@ def is_model_cached(model_name: str, engine: str = "faster-whisper") -> bool:
 def remove_cached_model(repo_dir_name: str) -> bool:
     safe_name = Path(repo_dir_name).name
     target = huggingface_cache_dir() / safe_name
-    if not target.exists() or not target.is_dir():
+    if not safe_name or safe_name != repo_dir_name or target.is_symlink() or not target.is_dir():
         return False
     shutil.rmtree(target)
     invalidate_model_cache_scan()

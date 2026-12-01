@@ -50,6 +50,7 @@ from .storage import (
     load_settings,
     load_vocab_profiles,
     model_cache_entries,
+    remove_cached_model,
     rename_project,
     save_project,
     save_session,
@@ -371,6 +372,21 @@ def api_storage() -> dict[str, Any]:
         },
         "models": [{**entry, "size_human": human_size(int(entry["size"]))} for entry in entries],
     }
+
+
+@app.delete("/api/storage/model/{repo_id}")
+def api_remove_model(repo_id: str) -> dict[str, Any]:
+    if not _INFERENCE_SLOT.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Stop transcription before removing a model.")
+    try:
+        if not any(item["id"] == repo_id for item in model_cache_entries(force_refresh=True)):
+            raise HTTPException(status_code=404, detail="Cached transcription model not found.")
+        clear_model_cache()
+        if not remove_cached_model(repo_id):
+            raise HTTPException(status_code=404, detail="Cached transcription model not found.")
+    finally:
+        _INFERENCE_SLOT.release()
+    return {"removed": True}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

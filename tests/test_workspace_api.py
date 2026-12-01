@@ -189,3 +189,19 @@ def test_storage_reports_runtime_separately_and_lists_cached_models(client, tmp_
     assert data["metrics"]["user_data_human"] == server.human_size(100)
     assert data["metrics"]["runtime_human"] == server.human_size(200)
     assert data["models"] == [{"id": "test-model", "size": 20, "size_human": server.human_size(20)}]
+
+
+def test_model_removal_preserves_other_caches_and_refuses_during_inference(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "huggingface_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage, "_MODEL_SCAN_CACHE", {"ts": 0.0, "entries": []})
+    monkeypatch.setattr(server, "clear_model_cache", lambda: None)
+    studio_model = tmp_path / "models--Systran--faster-whisper-small"
+    unrelated = tmp_path / "models--example--other"
+    for folder in (studio_model, unrelated):
+        folder.mkdir()
+    endpoint = "/api/storage/model/"
+    with server._INFERENCE_SLOT:
+        assert client.delete(endpoint + studio_model.name).status_code == 409
+    assert client.delete(endpoint + unrelated.name).status_code == 404
+    assert client.delete(endpoint + studio_model.name).json() == {"removed": True}
+    assert unrelated.is_dir() and not studio_model.exists()

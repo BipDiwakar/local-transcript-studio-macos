@@ -15,12 +15,13 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
 from .exporters import docx_bytes, pdf_bytes, srt_bytes, txt_bytes, vtt_bytes
 from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings, timestamped_text
+from .live import LiveTranscriber
 from .media import (
     MediaError,
     analyze_audio,
@@ -174,14 +175,27 @@ class OpenFolderPayload(BaseModel):
     target: Literal["exports", "app_data", "models", "projects"] = "exports"
 
 
+class LiveStartPayload(BaseModel):
+    device_index: str = "0"
+    model_name: str = "small"
+    engine: str = "faster-whisper"
+    language_label: str = "English"
+    key_terms: str = ""
+
+
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+def _is_same_origin(origin: str | None, scheme: str, host: str) -> bool:
+    scheme = {"ws": "http", "wss": "https"}.get(scheme, scheme)
+    return origin is None or origin == f"{scheme}://{host}"
 
 
 @app.middleware("http")
 async def check_request_origin(request: Request, call_next):
     origin = request.headers.get("origin")
-    if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+    if not _is_same_origin(origin, request.url.scheme, request.url.netloc):
         return JSONResponse({"detail": "This API only accepts same-origin browser requests."}, status_code=403)
     return await call_next(request)
 
@@ -685,8 +699,7 @@ def cancel_transcription(job_id: str) -> dict[str, str]:
 @app.websocket("/api/transcribe/ws/{job_id}")
 async def transcribe_ws(websocket: WebSocket, job_id: str) -> None:
     origin = websocket.headers.get("origin")
-    scheme = "https" if websocket.url.scheme == "wss" else "http"
-    if origin is not None and origin != f"{scheme}://{websocket.url.netloc}":
+    if not _is_same_origin(origin, websocket.url.scheme, websocket.url.netloc):
         await websocket.close(code=1008)
         return
 
@@ -717,3 +730,103 @@ async def transcribe_ws(websocket: WebSocket, job_id: str) -> None:
                 return
     except WebSocketDisconnect:
         return
+
+
+@app.websocket("/api/live")
+async def live_ws(websocket: WebSocket) -> None:
+    if not _is_same_origin(websocket.headers.get("origin"), websocket.url.scheme, websocket.url.netloc):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    loop = asyncio.get_running_loop()
+    events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    capture: LiveTranscriber | None = None
+
+    def emit(event: dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(events.put_nowait, event)
+
+    async def send_events() -> None:
+        while (event := await events.get()) is not None:
+            await websocket.send_json(event)
+        await websocket.close()
+
+    async def stop_capture() -> None:
+        nonlocal capture
+        if capture is None:
+            return
+        active, capture = capture, None
+
+        def finish() -> None:
+            try:
+                active.stop(wait_for_decoder=True)
+            finally:
+                try:
+                    clear_model_cache()
+                finally:
+                    _INFERENCE_SLOT.release()
+
+        await asyncio.to_thread(finish)
+
+    sender = asyncio.create_task(send_events())
+    stopped = False
+    try:
+        while True:
+            try:
+                message = await websocket.receive_json()
+            except ValueError:
+                message = None
+            if not isinstance(message, dict):
+                emit({"type": "error", "message": "Invalid Live command."})
+                continue
+            action = message.get("action")
+            if action == "stop":
+                await stop_capture()
+                events.put_nowait(None)
+                stopped = True
+                return
+            if action != "start":
+                continue
+
+            try:
+                options = LiveStartPayload.model_validate(message)
+            except ValidationError:
+                emit({"type": "error", "message": "Invalid microphone or model settings."})
+                continue
+            if (
+                options.language_label not in LANGUAGES
+                or options.model_name not in LIVE_MODELS
+                or options.engine not in ENGINES
+                or not options.device_index.isascii()
+                or not options.device_index.isdecimal()
+            ):
+                emit({"type": "error", "message": "Select an available microphone, language, and model."})
+                continue
+            if not _INFERENCE_SLOT.acquire(blocking=False):
+                emit({"type": "error", "message": "Finish the current transcription before starting Live."})
+                continue
+            try:
+                capture = LiveTranscriber(
+                    device_index=options.device_index,
+                    model_name=options.model_name,
+                    engine=options.engine,
+                    language_code=LANGUAGES[options.language_label],
+                    key_terms=options.key_terms,
+                    event_callback=emit,
+                )
+                capture.start()
+            except Exception:
+                _LOG.exception("Unable to start Live capture")
+                if capture is None:
+                    _INFERENCE_SLOT.release()
+                else:
+                    await stop_capture()
+                emit({"type": "error", "message": "Could not start the microphone. Check FFmpeg and macOS microphone permissions."})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        try:
+            await stop_capture()
+        finally:
+            if not stopped:
+                sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)

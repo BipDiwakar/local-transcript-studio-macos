@@ -2,7 +2,7 @@
 
 Local Transcript Studio is a Mac app for turning recordings into editable transcripts without uploading them to a service. Whisper models are downloaded on first use; transcription runs locally after that.
 
-This branch has a working file transcription API. You can upload a recording, preview it, start a transcription, and check its progress. Live caption processing, local project storage, and export helpers are in the source, but they are not yet exposed by this API. The desktop interface and installer are not included yet.
+This branch has a local API for file transcription, Live captions, saved projects, and exports. The desktop interface and installer are not included yet.
 
 ## Run locally
 
@@ -23,6 +23,18 @@ Open `http://127.0.0.1:8765/docs` to try the endpoints:
 
 Run the API on loopback only. Uploaded media and job results are temporary and belong to the running server session. Model downloads are cached on your Mac.
 
+## Workspace and exports
+
+Use the project endpoints to keep a named copy of a transcript. Drafts are stored separately, so clearing a draft does not delete saved projects. Projects, preferences, and vocabulary are stored in the app's local Application Support folder.
+
+`POST /api/export` saves TXT, DOCX, PDF, SRT, or VTT files. The response gives the saved filenames and folder. Use the timestamped template or provide original segments when you need caption timings.
+
+## Live captions
+
+On macOS, connect to `ws://127.0.0.1:8765/api/live` and send `{"action":"start"}`. The start command accepts a microphone index from `GET /api/devices`, a language, and a model. The socket streams status and captions. Send `pause`, `resume`, `clear`, or `stop` as the action. Stop flushes the last caption before the connection closes.
+
+Live requires microphone access for the process launching FFmpeg. File transcription and Live take turns using the speech model. This version does not translate Live speech or save the microphone audio.
+
 ## Run the tests
 
 ```sh
@@ -30,4 +42,4 @@ python -m pip install pytest httpx
 python -m pytest -q
 ```
 
-The backend tests use generated inputs and temporary directories, so they don't need your recordings or downloaded speech models.
+The backend tests use generated inputs, temporary directories, and a simulated microphone. They don't need your recordings or downloaded speech models.

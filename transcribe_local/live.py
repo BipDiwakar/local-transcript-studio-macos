@@ -105,6 +105,7 @@ class LiveTranscriber:
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()
         self._buf_lock = threading.Lock()
+        self._generation = 0
         self._speech_chunks: deque[np.ndarray] = deque()
         self._buffered_samples = 0
         self._speech_detected = False
@@ -166,13 +167,15 @@ class LiveTranscriber:
 
     def clear(self) -> None:
         with self._buf_lock:
+            self._generation += 1
             self._speech_chunks.clear()
             self._buffered_samples = 0
             self._speech_detected = False
             self._silence_elapsed = 0.0
-        self.segments = []
-        self.full_text = ""
-        self.event_callback({"type": "cleared"})
+            self._session_elapsed = self._buffer_start_time = self._last_partial_at = 0.0
+            self.segments.clear()
+            self.full_text = ""
+            self.event_callback({"type": "cleared"})
 
     def stop(self, *, wait_for_decoder: bool = False) -> None:
         self._stop_event.set()
@@ -292,11 +295,11 @@ class LiveTranscriber:
         if has_tail:
             self._commit_current_buffer(split_tail=False)
 
-    def _snapshot_buffer(self) -> tuple[np.ndarray, float]:
+    def _snapshot_buffer(self) -> tuple[np.ndarray, int]:
         with self._buf_lock:
             if not self._speech_chunks:
-                return np.empty(0, dtype=np.float32), self._buffer_start_time
-            return np.concatenate(list(self._speech_chunks)), self._buffer_start_time
+                return np.empty(0, dtype=np.float32), self._generation
+            return np.concatenate(list(self._speech_chunks)), self._generation
 
     def _decode_samples(self, samples: np.ndarray, *, beam_size: int) -> tuple[str, str | None]:
         tail_prompt = self.full_text[-180:].strip()
@@ -336,16 +339,18 @@ class LiveTranscriber:
         return text, getattr(info, "language", None)
 
     def _emit_partial(self) -> None:
-        samples, _ = self._snapshot_buffer()
+        samples, generation = self._snapshot_buffer()
         if samples.size < int(0.5 * SAMPLE_RATE):
             return
         try:
             text, _ = self._decode_samples(samples, beam_size=1)
         except Exception:
             return
-        deduped = deduplicate_overlap(self.full_text, text)
-        if deduped:
-            self.event_callback({"type": "partial", "text": deduped})
+        with self._buf_lock:
+            if generation == self._generation:
+                deduped = deduplicate_overlap(self.full_text, text)
+                if deduped:
+                    self.event_callback({"type": "partial", "text": deduped})
 
     def _commit_current_buffer(self, *, split_tail: bool) -> None:
         with self._buf_lock:
@@ -353,6 +358,7 @@ class LiveTranscriber:
                 return
             samples = np.concatenate(list(self._speech_chunks))
             start_time = self._buffer_start_time
+            generation = self._generation
             if split_tail:
                 commit_samples, overlap_tail = split_buffer_at_low_energy(samples)
                 self._speech_chunks.clear()
@@ -376,23 +382,28 @@ class LiveTranscriber:
         try:
             raw_text, detected_lang = self._decode_samples(commit_samples, beam_size=2)
         except Exception as exc:
-            self.event_callback({"type": "error", "message": f"Live decode failed: {exc}"})
+            with self._buf_lock:
+                if generation == self._generation:
+                    self.event_callback({"type": "error", "message": f"Live decode failed: {exc}"})
             return
 
-        clean_text = deduplicate_overlap(self.full_text, raw_text)
-        if not clean_text:
-            self.event_callback({"type": "partial", "text": ""})
-            return
+        with self._buf_lock:
+            if generation != self._generation:
+                return
+            clean_text = deduplicate_overlap(self.full_text, raw_text)
+            if not clean_text:
+                self.event_callback({"type": "partial", "text": ""})
+                return
 
-        end_time = start_time + commit_samples.size / SAMPLE_RATE
-        segment = {"start": round(start_time, 2), "end": round(end_time, 2), "text": clean_text}
-        self.segments.append(segment)
-        self.full_text = assemble_paragraphs(self.segments)
-        self.event_callback(
-            {
-                "type": "committed",
-                "segment": segment,
-                "full_text": self.full_text,
-                "detected_language": detected_lang,
-            }
-        )
+            end_time = start_time + commit_samples.size / SAMPLE_RATE
+            segment = {"start": round(start_time, 2), "end": round(end_time, 2), "text": clean_text}
+            self.segments.append(segment)
+            self.full_text = assemble_paragraphs(self.segments)
+            self.event_callback(
+                {
+                    "type": "committed",
+                    "segment": segment,
+                    "full_text": self.full_text,
+                    "detected_language": detected_lang,
+                }
+            )

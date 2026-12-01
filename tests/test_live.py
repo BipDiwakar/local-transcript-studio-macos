@@ -1,8 +1,37 @@
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 from transcribe_local.live import LiveTranscriber, SAMPLE_RATE, deduplicate_overlap, split_buffer_at_low_energy
+
+
+def test_clearing_drops_text_from_a_decode_already_in_progress(monkeypatch):
+    events = []
+    transcriber = LiveTranscriber(event_callback=events.append)
+    samples = np.full(SAMPLE_RATE, 3000, dtype=np.int16).tobytes()
+    transcriber.ingest_pcm_bytes(samples)
+    decoding = threading.Event()
+    finish = threading.Event()
+
+    def decode(*args, **kwargs):
+        decoding.set()
+        assert finish.wait(3)
+        return "Text from before clear.", "en"
+
+    monkeypatch.setattr(transcriber, "_decode_samples", decode)
+    worker = threading.Thread(target=transcriber._commit_current_buffer, kwargs={"split_tail": False})
+    worker.start()
+    try:
+        assert decoding.wait(3)
+        transcriber.clear()
+    finally:
+        finish.set()
+        worker.join(timeout=3)
+    assert not worker.is_alive()
+    assert not transcriber.full_text and not transcriber.segments
+    assert events[-1] == {"type": "cleared"}
 
 
 def test_deduplicate_overlap_removes_repeated_boundary_words():

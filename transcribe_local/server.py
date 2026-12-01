@@ -784,6 +784,12 @@ async def live_ws(websocket: WebSocket) -> None:
                 events.put_nowait(None)
                 stopped = True
                 return
+            if capture is not None and action == "pause":
+                capture.pause()
+            elif capture is not None and action == "resume":
+                capture.resume()
+            elif capture is not None and action == "clear":
+                capture.clear()
             if action != "start":
                 continue
 

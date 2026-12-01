@@ -17,6 +17,15 @@ class FakeCapture:
     def start(self):
         self.emit({"type": "status", "state": "listening"})
 
+    def pause(self):
+        self.emit({"type": "status", "state": "paused"})
+
+    def resume(self):
+        self.emit({"type": "status", "state": "listening"})
+
+    def clear(self):
+        self.emit({"type": "cleared"})
+
     def stop(self, *, wait_for_decoder=False):
         self.waited_for_decoder = wait_for_decoder
         self.emit({"type": "committed", "full_text": "Final sample"})
@@ -58,3 +67,20 @@ def test_live_stop_delivers_final_captions_and_releases_inference(capture_client
             socket.receive_json()
     assert captures[0].waited_for_decoder
     assert not server._INFERENCE_SLOT.locked()
+
+
+def test_live_controls_keep_the_same_microphone_session(capture_client):
+    client, captures = capture_client
+    with client.websocket_connect(SOCKET_URL) as socket:
+        socket.send_json({"action": "start"})
+        assert socket.receive_json()["state"] == "listening"
+        socket.send_json({"action": "pause"})
+        assert socket.receive_json()["state"] == "paused"
+        socket.send_json({"action": "resume"})
+        assert socket.receive_json()["state"] == "listening"
+        socket.send_json({"action": "clear"})
+        assert socket.receive_json() == {"type": "cleared"}
+        socket.send_json({"action": "stop"})
+        assert socket.receive_json()["type"] == "committed"
+        assert socket.receive_json()["state"] == "stopped"
+    assert len(captures) == 1

@@ -31,6 +31,7 @@ from .media import (
 )
 from .storage import (
     clear_session,
+    delete_project,
     invalidate_model_cache_scan,
     is_model_cached,
     list_projects,
@@ -203,6 +204,15 @@ def api_rename_project(project_file: str, payload: ProjectRenamePayload) -> dict
         raise HTTPException(status_code=409, detail="A project with that name already exists.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/projects/{project_file}")
+def api_delete_project(project_file: str) -> dict[str, bool]:
+    with _PROJECTS_LOCK:
+        deleted = delete_project(project_file)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"deleted": True}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

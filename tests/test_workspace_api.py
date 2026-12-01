@@ -76,3 +76,14 @@ def test_save_and_rename_projects_handle_name_collisions(client, tmp_path, monke
     assert renamed["file"] == "Revised.json"
     assert client.get(url).status_code == 404
     assert client.get("/api/projects/Revised.json").json()["transcript_text"] == "A"
+
+
+def test_delete_project_removes_only_that_saved_copy(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "PROJECTS_DIR", tmp_path / "projects")
+    monkeypatch.setattr(storage, "SESSION_PATH", tmp_path / "session.json")
+    storage.save_project("Example", {"transcript_text": "Saved copy."})
+    storage.save_session({"transcript_text": "Unsaved draft."})
+    assert client.delete("/api/projects/Example.json").json() == {"deleted": True}
+    assert client.delete("/api/projects/Example.json").status_code == 404
+    assert client.get("/api/projects").json()["projects"] == []
+    assert storage.load_session()["transcript_text"] == "Unsaved draft."

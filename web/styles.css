@@ -504,3 +504,121 @@ textarea {
 [hidden] {
   display: none !important;
 }
+
+
+.dropzone {
+  border: 1.5px dashed rgba(242, 164, 114, 0.38);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  padding: 34px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+}
+
+.dropzone:hover,
+.dropzone.is-dragover {
+  border-color: var(--accent-strong);
+  background: rgba(224, 123, 66, 0.09);
+}
+
+.dropzone-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.dropzone-icon {
+  inline-size: 46px;
+  block-size: 46px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-bg);
+  color: var(--accent-strong);
+  margin-block-end: 4px;
+}
+
+.dropzone-title {
+  font-size: 1.02rem;
+  font-weight: 640;
+  color: var(--ink);
+}
+
+.dropzone-sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-block-end: 6px;
+}
+
+/* Loaded Source Card (Stage 1B) */
+.source-card {
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.source-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.source-file-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.file-name {
+  font-size: 0.94rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(244, 239, 232, 0.09);
+  color: var(--ink);
+  flex: 0 0 auto;
+}
+
+.source-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.quality-badge {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.quality-badge.needs-boost {
+  color: var(--warning);
+}
+
+.file-quality-hint {
+  font-size: 0.76rem;
+  color: var(--quiet);
+}
+
+.audio-player {
+  inline-size: 100%;
+  block-size: 36px;
+  margin-block-start: 2px;
+}

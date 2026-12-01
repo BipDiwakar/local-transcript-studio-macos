@@ -52,6 +52,41 @@
               <p class="muted">Private, offline Whisper studio running locally on your Mac.</p>
             </header>
 
+            <!-- Dropzone (Stage 1A: no file yet) -->
+            <div class="dropzone" id="dropzone">
+              <input type="file" id="media-file-input" aria-label="Audio or video file" class="visually-hidden"
+                accept=".mp3,.wav,.m4a,.aac,.flac,.ogg,.mp4,.mov,.mkv,.webm" />
+              <div class="dropzone-inner">
+                <div class="dropzone-icon" aria-hidden="true">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                    <path d="M4 12v-1m4 4V8m4 9V4m4 11V7m4 6v-2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <div class="dropzone-title">Drop an audio or video file here</div>
+                <div class="dropzone-sub">MP3, WAV, M4A, MP4, MOV, MKV, WEBM · Up to 2 GB</div>
+                <button type="button" class="btn btn-secondary" id="browse-file-btn">Choose File</button>
+              </div>
+            </div>
+
+            <!-- Loaded File Preview (Stage 1B: file chosen) -->
+            <div class="source-card" id="source-card" hidden>
+              <div class="source-card-head">
+                <div class="source-file-title">
+                  <span class="badge" id="file-ext">WAV</span>
+                  <strong class="file-name" id="file-name"></strong>
+                </div>
+                <button type="button" class="btn btn-ghost btn-xs" id="change-file-btn">Change file</button>
+              </div>
+              <div class="source-meta-row">
+                <span id="file-duration"></span>
+                <span>·</span>
+                <span id="file-size"></span>
+                <span>·</span>
+                <span class="quality-badge" id="file-audio-quality"></span>
+              </div>
+              <div class="file-quality-hint" id="file-quality-hint"></div>
+              <audio aria-label="Original recording" id="intake-audio-player" controls preload="metadata" class="audio-player"></audio>
+            </div>
           </div>
         </div>
       </section>

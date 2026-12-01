@@ -8,6 +8,7 @@
   const state = {
     stage: "intake", media: null, uploading: false, bootstrap: null, activeJobId: null,
     session: emptySession(), lastRunInfo: "",
+    autosaveTimer: null, pendingSave: Promise.resolve(),
   };
 
   const $ = (id) => document.getElementById(id);
@@ -79,6 +80,7 @@
     $("stage-intake").hidden = workspace;
     $("stage-workspace").hidden = !workspace;
     if (workspace) syncWorkspaceAudioDock();
+    updateResumeLink();
   }
 
   async function handleFileUpload(file) {
@@ -361,8 +363,6 @@
     if (save) editorChanged();
   }
 
-  function editorChanged() {}
-
   function wireEditor() {
     $("new-transcription-btn").addEventListener("click", () => {
       state.media = null;
@@ -389,6 +389,140 @@
     });
   }
 
+  function confirmModal(title, message, confirmLabel = "Delete") {
+    const dialog = $("confirm-dialog");
+    $("confirm-title").textContent = title;
+    $("confirm-message").textContent = message;
+    $("confirm-ok-btn").textContent = confirmLabel;
+    dialog.returnValue = "";
+    dialog.showModal();
+    return new Promise((resolve) => {
+      dialog.addEventListener(
+        "close",
+        () => {
+          const ok = dialog.returnValue === "confirm";
+          dialog.returnValue = "";
+          resolve(ok);
+        },
+        { once: true }
+      );
+    });
+  }
+
+  function promptModal(title, label, initialValue = "", okLabel = "Save") {
+    const dialog = $("prompt-dialog");
+    const input = $("prompt-input");
+    $("prompt-title").textContent = title;
+    $("prompt-label").textContent = label;
+    $("prompt-ok-btn").textContent = okLabel;
+    input.value = initialValue;
+    dialog.returnValue = "";
+    dialog.showModal();
+    input.select();
+    return new Promise((resolve) => {
+      dialog.addEventListener(
+        "close",
+        () => {
+          const val = dialog.returnValue === "confirm" ? input.value.trim() : null;
+          dialog.returnValue = "";
+          resolve(val);
+        },
+        { once: true }
+      );
+    });
+  }
+
+  function updateResumeLink() {
+    const btn = $("resume-session-btn");
+    const hasDraft = Boolean((state.session.transcript_text || "").trim());
+    if (!hasDraft || state.stage !== "intake" || state.media) {
+      btn.hidden = true;
+      return;
+    }
+    const label = state.session.project_name || state.session.source_filename || "Previous draft";
+    const words = state.session.transcript_text.trim().split(/\s+/).length;
+    btn.textContent = `Resume last transcript: ${label} (${words.toLocaleString()} words) →`;
+    btn.hidden = false;
+  }
+
+  async function saveCurrentAsProject() {
+    if (!state.session.transcript_text.trim()) {
+      showToast("Transcript is empty.", { isError: true });
+      return;
+    }
+    const suggested =
+      state.session.project_name ||
+      (state.session.source_filename || "").replace(/\.[^.]+$/, "") ||
+      "Untitled Transcript";
+    const name = await promptModal("Save Project", "Project name", suggested, "Save");
+    if (!name) return;
+    try {
+      const saved = await api("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          transcript_text: state.session.transcript_text,
+          source_filename: state.session.source_filename,
+          selected_language_label: state.session.selected_language_label,
+          segments: state.session.segments,
+          key_terms: $("tx-key-terms").value,
+          notes_text: state.session.notes_text,
+        }),
+      });
+      state.session.project_name = saved.name;
+      state.session.current_project_file = saved.file;
+      updateStageMeta();
+      editorChanged();
+      showToast(`Saved project "${saved.name}"`);
+    } catch (err) {
+      showToast(err.message, { isError: true });
+    }
+  }
+
+  function editorChanged() {
+    clearTimeout(state.autosaveTimer);
+    state.autosaveTimer = setTimeout(() => {
+      const request = jsonPost(state.session);
+      state.pendingSave = state.pendingSave.then(() => api("/api/session", request)).catch((error) => {
+        showToast("Draft was not saved: " + error.message, { isError: true });
+      });
+    }, 450);
+  }
+
+  function wireDraft() {
+    $("resume-session-btn").addEventListener("click", () => showStage("workspace"));
+    $("tool-save-btn").addEventListener("click", () => {
+      $("tools-popover").hidePopover();
+      saveCurrentAsProject();
+    });
+    $("clear-workspace-btn").addEventListener("click", async () => {
+      $("tools-popover").hidePopover();
+      if (!await confirmModal("Discard Current Draft?", "Saved projects will not be deleted.", "Discard")) return;
+      clearTimeout(state.autosaveTimer);
+      await state.pendingSave;
+      try {
+        await api("/api/session/clear", { method: "POST" });
+        state.media = null;
+        state.lastRunInfo = "";
+        state.session = emptySession();
+        $("warning-banner").hidden = true;
+        renderFile();
+        setTranscriptState("", [], { save: false });
+        showStage("intake");
+        showToast("Draft discarded");
+      } catch (error) {
+        showToast(error.message, { isError: true });
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (state.stage === "workspace" && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveCurrentAsProject();
+      }
+    });
+  }
+
   async function init() {
     wireSidebar();
     wireUpload();
@@ -396,8 +530,15 @@
     wireSettings();
     wireProcessing();
     wireEditor();
+    wireDraft();
+    $("tx-key-terms").addEventListener("input", (event) => {
+      state.session.key_terms = event.target.value;
+      editorChanged();
+    });
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
+    state.session = { ...emptySession(), ...(data.session || {}) };
+    setTranscriptState(state.session.transcript_text, state.session.segments, { save: false });
     showStage("intake");
   }
 

@@ -151,6 +151,9 @@
               </div>
             </div>
           </div>
+          <div class="intake-links">
+            <button type="button" class="link-pill" id="resume-session-btn" hidden></button>
+          </div>
         </div>
         <!-- STAGE 2: FOCUSED TRANSCRIPT STUDIO WORKSPACE (ONLY SHOWN WHEN TRANSCRIPT EXISTS) -->
         <div class="workspace-shell" id="stage-workspace" hidden>
@@ -166,9 +169,22 @@
             </div>
 
             <div class="toolbar-right">
+              <button type="button" class="btn btn-secondary btn-sm anchor-tools" popovertarget="tools-popover" id="tools-menu-btn">
+                Tools ▾
+              </button>
               <button type="button" class="btn btn-secondary btn-sm" id="copy-btn">Copy</button>
             </div>
           </header>
+
+          <!-- Native Popover Menu for Tools -->
+          <div id="tools-popover" popover class="tools-menu">
+            <button type="button" class="menu-action" id="tool-save-btn">
+              <span>Save to Projects</span><kbd>⌘S</kbd>
+            </button>
+            <button type="button" class="menu-action is-danger" id="clear-workspace-btn">
+              <span>Discard Draft</span>
+            </button>
+          </div>
 
           <div class="warning-banner" id="warning-banner" role="status" hidden></div>
 
@@ -194,6 +210,31 @@
       </section>
     </main>
   </div>
+
+  <!-- Confirmation Dialog -->
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h1 id="confirm-title" class="dialog-title">Confirm Action</h1>
+    <p id="confirm-message" class="dialog-body"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button type="submit" value="confirm" class="btn btn-danger" id="confirm-ok-btn">Remove</button>
+    </form>
+  </dialog>
+
+  <!-- Prompt Dialog (Save / Rename Project) -->
+  <dialog id="prompt-dialog" aria-labelledby="prompt-title">
+    <h1 id="prompt-title" class="dialog-title">Save Project</h1>
+    <form method="dialog" id="prompt-form">
+      <div class="field">
+        <label for="prompt-input" id="prompt-label">Project name</label>
+        <input type="text" id="prompt-input" required placeholder="Weekly team sync" />
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary" formnovalidate>Cancel</button>
+        <button type="submit" value="confirm" class="btn btn-primary" id="prompt-ok-btn">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast-region" role="region" aria-label="Notifications" class="toast-region">
     <div id="toast-live" aria-live="polite" class="visually-hidden"></div>

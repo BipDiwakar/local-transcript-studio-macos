@@ -855,3 +855,150 @@ textarea {
   flex: 1;
   block-size: 32px;
 }
+
+
+.intake-links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.link-pill {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.link-pill:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-elevated);
+}
+
+/* Native Popover Tools Menu */
+.anchor-tools {
+  anchor-name: --tools-trigger;
+}
+
+.tools-menu {
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  color: var(--ink);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
+  min-inline-size: 220px;
+}
+
+@supports (position-area: block-end) {
+  .tools-menu {
+    position-anchor: --tools-trigger;
+    inset: auto;
+    position-area: block-end span-inline-start;
+    margin-block-start: 6px;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .tools-menu {
+    position: fixed;
+    inset: 52px 140px auto auto;
+  }
+}
+
+.tools-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  inline-size: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+  text-align: start;
+}
+
+.menu-action:hover {
+  background: rgba(244, 239, 232, 0.07);
+}
+
+.menu-action.is-danger {
+  color: #fda4af;
+}
+
+.menu-action kbd {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.72rem;
+  color: var(--quiet);
+}
+
+.menu-sep {
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  margin: 4px 2px;
+}
+
+/* Native Modal Dialogs */
+dialog {
+  margin: auto;
+  max-inline-size: 440px;
+  inline-size: calc(100vw - 32px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  color: var(--ink);
+  padding: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(10, 9, 8, 0.7);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
+.dialog-body {
+  margin: 0;
+  color: var(--muted);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: 8px;
+}

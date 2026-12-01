@@ -52,3 +52,14 @@ def test_meeting_notes_include_detected_actions(client):
     assert "Summary" in notes
     assert "Action Items" in notes
     assert "verify PDF exports" in notes
+
+
+def test_list_and_open_projects_with_sample_data(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "PROJECTS_DIR", tmp_path / "projects")
+    segments = [{"start": 0, "end": 1, "text": "Demo transcript."}]
+    project = storage.save_project("Example meeting", {"segments": segments, "transcript_text": "Demo transcript."})
+    listed = client.get("/api/projects").json()["projects"]
+    assert [item["file"] for item in listed] == [project["file"]]
+    assert listed[0]["segment_count"] == 1
+    assert client.get(f"/api/projects/{project['file']}").json()["segments"] == segments
+    assert client.get("/api/projects/missing.json").status_code == 404

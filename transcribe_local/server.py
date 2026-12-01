@@ -33,6 +33,8 @@ from .storage import (
     clear_session,
     invalidate_model_cache_scan,
     is_model_cached,
+    list_projects,
+    load_project,
     load_session,
     load_settings,
     load_vocab_profiles,
@@ -150,6 +152,21 @@ def format_text(payload: TextTransformPayload) -> dict[str, str]:
 @app.post("/api/text/notes")
 def generate_notes(payload: TextTransformPayload) -> dict[str, str]:
     return {"notes": meeting_notes(payload.text)}
+
+
+@app.get("/api/projects")
+def api_list_projects() -> dict[str, Any]:
+    return {"projects": list_projects()}
+
+
+@app.get("/api/projects/{project_file}")
+def api_load_project(project_file: str) -> dict[str, Any]:
+    try:
+        return load_project(project_file)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Project not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="The saved project is not valid.") from exc
 
 
 def _preset_payload() -> list[dict[str, Any]]:

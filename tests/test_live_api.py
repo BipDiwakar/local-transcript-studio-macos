@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -84,3 +86,43 @@ def test_live_controls_keep_the_same_microphone_session(capture_client):
         assert socket.receive_json()["type"] == "committed"
         assert socket.receive_json()["state"] == "stopped"
     assert len(captures) == 1
+
+
+def test_microphone_failure_closes_the_socket_without_blocking_a_file_job(capture_client, tmp_path, monkeypatch):
+    client, captures = capture_client
+    source = tmp_path / "demo.wav"
+    source.touch()
+    media = server.UploadedMedia("demo", source, source.name, "wav", 0, 0.1, False, {})
+    monkeypatch.setattr(server, "_MEDIA_STORE", {media.media_id: media})
+    monkeypatch.setattr(server, "_JOBS", {})
+    monkeypatch.setattr(server, "_process_recording", lambda *args: {"text": "Demo"})
+
+    with client.websocket_connect(SOCKET_URL) as socket:
+        socket.send_json({"action": "start"})
+        assert socket.receive_json()["state"] == "listening"
+        assert client.post("/api/transcribe/start", json={"media_id": "demo"}).status_code == 409
+        with client.websocket_connect(SOCKET_URL) as second_socket:
+            second_socket.send_json({"action": "start"})
+            assert second_socket.receive_json()["type"] == "error"
+            second_socket.send_json({"action": "stop"})
+            with pytest.raises(WebSocketDisconnect):
+                second_socket.receive_json()
+        captures[0].emit({"type": "error", "message": "Input ended."})
+        assert socket.receive_json()["message"] == "Input ended."
+        with pytest.raises(WebSocketDisconnect):
+            socket.receive_json()
+
+    deadline = time.monotonic() + 3
+    while server._INFERENCE_SLOT.locked() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert captures[0].waited_for_decoder
+    response = client.post("/api/transcribe/start", json={"media_id": "demo"})
+    assert response.status_code == 200
+    endpoint = f"/api/transcribe/status/{response.json()['job_id']}"
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        if client.get(endpoint).json()["status"] == "completed":
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("File job did not finish after Live stopped")

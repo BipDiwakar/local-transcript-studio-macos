@@ -185,6 +185,7 @@ class LiveTranscriber:
                 self._process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 self._process.kill()
+                self._process.wait()
         if self._reader_thread and self._reader_thread.is_alive():
             self._reader_thread.join(timeout=2)
         if self._worker_thread and self._worker_thread.is_alive():

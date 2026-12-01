@@ -741,9 +741,18 @@ async def live_ws(websocket: WebSocket) -> None:
     loop = asyncio.get_running_loop()
     events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     capture: LiveTranscriber | None = None
+    shutdown: asyncio.Task[None] | None = None
 
     def emit(event: dict[str, Any]) -> None:
-        loop.call_soon_threadsafe(events.put_nowait, event)
+        events.put_nowait(event)
+
+    def emit_capture(event: dict[str, Any]) -> None:
+        def enqueue() -> None:
+            emit(event)
+            if event.get("type") == "error":
+                events.put_nowait(None)
+
+        loop.call_soon_threadsafe(enqueue)
 
     async def send_events() -> None:
         while (event := await events.get()) is not None:
@@ -751,28 +760,34 @@ async def live_ws(websocket: WebSocket) -> None:
         await websocket.close()
 
     async def stop_capture() -> None:
-        nonlocal capture
-        if capture is None:
-            return
-        active, capture = capture, None
+        nonlocal capture, shutdown
+        if capture is not None:
+            active, capture = capture, None
 
-        def finish() -> None:
-            try:
-                active.stop(wait_for_decoder=True)
-            finally:
+            def finish() -> None:
                 try:
-                    clear_model_cache()
+                    active.stop(wait_for_decoder=True)
+                except Exception:
+                    _LOG.exception("Unable to stop Live capture cleanly")
                 finally:
-                    _INFERENCE_SLOT.release()
+                    try:
+                        clear_model_cache()
+                    except Exception:
+                        _LOG.exception("Unable to clear the Live speech model cache")
+                    finally:
+                        _INFERENCE_SLOT.release()
 
-        await asyncio.to_thread(finish)
+            shutdown = asyncio.create_task(asyncio.to_thread(finish))
+        if shutdown is not None:
+            await asyncio.shield(shutdown)
 
-    sender = asyncio.create_task(send_events())
-    stopped = False
-    try:
+    async def receive_commands() -> bool:
+        nonlocal capture
         while True:
             try:
                 message = await websocket.receive_json()
+            except WebSocketDisconnect:
+                return False
             except ValueError:
                 message = None
             if not isinstance(message, dict):
@@ -782,8 +797,7 @@ async def live_ws(websocket: WebSocket) -> None:
             if action == "stop":
                 await stop_capture()
                 events.put_nowait(None)
-                stopped = True
-                return
+                return True
             if capture is not None and action == "pause":
                 capture.pause()
             elif capture is not None and action == "resume":
@@ -817,7 +831,7 @@ async def live_ws(websocket: WebSocket) -> None:
                     engine=options.engine,
                     language_code=LANGUAGES[options.language_label],
                     key_terms=options.key_terms,
-                    event_callback=emit,
+                    event_callback=emit_capture,
                 )
                 capture.start()
             except Exception:
@@ -827,12 +841,20 @@ async def live_ws(websocket: WebSocket) -> None:
                 else:
                     await stop_capture()
                 emit({"type": "error", "message": "Could not start the microphone. Check FFmpeg and macOS microphone permissions."})
-    except WebSocketDisconnect:
+
+    sender = asyncio.create_task(send_events())
+    receiver = asyncio.create_task(receive_commands())
+    try:
+        done, _ = await asyncio.wait((receiver, sender), return_when=asyncio.FIRST_COMPLETED)
+        if sender in done or await receiver:
+            await sender
+    except (WebSocketDisconnect, OSError):
         pass
     finally:
         try:
-            await stop_capture()
+            for task in (receiver, sender):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(receiver, sender, return_exceptions=True)
         finally:
-            if not stopped:
-                sender.cancel()
-            await asyncio.gather(sender, return_exceptions=True)
+            await stop_capture()

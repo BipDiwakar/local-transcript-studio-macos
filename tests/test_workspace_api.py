@@ -205,3 +205,28 @@ def test_model_removal_preserves_other_caches_and_refuses_during_inference(clien
     assert client.delete(endpoint + unrelated.name).status_code == 404
     assert client.delete(endpoint + studio_model.name).json() == {"removed": True}
     assert unrelated.is_dir() and not studio_model.exists()
+
+
+def test_temp_cleanup_does_not_remove_projects_or_in_progress_uploads(client, tmp_path, monkeypatch):
+    root = tmp_path / "temp"
+    complete = root / "complete"
+    in_progress = root / "in-progress"
+    for folder in (complete, in_progress):
+        folder.mkdir(parents=True)
+    source = complete / "demo.wav"
+    source.touch()
+    item = server.UploadedMedia(complete.name, source, source.name, "wav", 0, 0.1, False, {})
+    monkeypatch.setattr(server, "TEMP_MEDIA_ROOT", root)
+    monkeypatch.setattr(server, "_MEDIA_STORE", {item.media_id: item})
+    monkeypatch.setattr(server, "_JOBS", {"old": server.TranscriptionJob("old", status="completed")})
+    monkeypatch.setattr(server, "clear_model_cache", lambda: None)
+    monkeypatch.setattr(storage, "PROJECTS_DIR", tmp_path / "projects")
+    project = storage.save_project("Example", {"transcript_text": "Saved."})
+
+    endpoint = "/api/storage/clear-temp"
+    with server._INFERENCE_SLOT:
+        assert client.post(endpoint).status_code == 409
+    assert client.post(endpoint).json() == {"status": "cleared"}
+    assert not complete.exists() and in_progress.is_dir()
+    assert not server._MEDIA_STORE and not server._JOBS
+    assert storage.load_project(project["file"])["transcript_text"] == "Saved."

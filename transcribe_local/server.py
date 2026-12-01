@@ -389,6 +389,24 @@ def api_remove_model(repo_id: str) -> dict[str, Any]:
     return {"removed": True}
 
 
+@app.post("/api/storage/clear-temp")
+def api_clear_temp() -> dict[str, str]:
+    if not _INFERENCE_SLOT.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Stop transcription before clearing temporary media.")
+    try:
+        with _STATE_LOCK:
+            media_ids = tuple(_MEDIA_STORE)
+            _MEDIA_STORE.clear()
+            _JOBS.clear()
+        for media_id in media_ids:
+            shutil.rmtree(TEMP_MEDIA_ROOT / media_id, ignore_errors=True)
+        clear_model_cache()
+        invalidate_model_cache_scan()
+    finally:
+        _INFERENCE_SLOT.release()
+    return {"status": "cleared"}
+
+
 def _preset_payload() -> list[dict[str, Any]]:
     items = []
     for label, cfg in QUALITY_PRESETS.items():
@@ -605,10 +623,6 @@ def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest
 
 @app.post("/api/transcribe/start")
 def start_transcription(req: TranscribeRequest) -> dict[str, str]:
-    with _STATE_LOCK:
-        media = _MEDIA_STORE.get(req.media_id)
-    if not media or not media.file_path.is_file():
-        raise HTTPException(status_code=404, detail="Uploaded media not found. Please select the file again.")
     if req.quality_label not in QUALITY_PRESETS:
         raise HTTPException(status_code=400, detail=f"Unknown quality preset: {req.quality_label}")
     if req.language_label not in LANGUAGES:
@@ -618,6 +632,9 @@ def start_transcription(req: TranscribeRequest) -> dict[str, str]:
 
     job = TranscriptionJob(job_id=uuid.uuid4().hex)
     with _STATE_LOCK:
+        media = _MEDIA_STORE.get(req.media_id)
+        if not media or not media.file_path.is_file():
+            raise HTTPException(status_code=404, detail="Uploaded media not found. Please select the file again.")
         if not _INFERENCE_SLOT.acquire(blocking=False):
             raise HTTPException(status_code=409, detail="Another transcription is already running.")
         _JOBS[job.job_id] = job

@@ -317,6 +317,7 @@
     $("warning-banner").textContent = (result.warnings || []).join(" ");
     $("warning-banner").hidden = !result.warnings?.length;
     setTranscriptState(result.text, result.segments);
+    selectView("editor");
     showStage("workspace");
     $("transcript-editor").focus();
     showToast("Transcription complete");
@@ -361,6 +362,8 @@
     state.session.transcript_text = text;
     state.session.segments = segments || [];
     $("transcript-editor").value = text;
+    $("notes-editor").value = state.session.notes_text;
+    renderTimestamps();
     updateStageMeta();
     if (save) editorChanged();
   }
@@ -576,6 +579,7 @@
       return new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
     }
     function refreshFind() {
+      renderTimestamps(input.value);
       const regex = matcher();
       const count = regex ? Array.from(editor.value.matchAll(regex)).length : 0;
       $("find-count").textContent = count + (count === 1 ? " match" : " matches");
@@ -620,6 +624,86 @@
     });
   }
 
+  function formatTime(seconds) {
+    const total = Math.max(0, Math.floor(seconds || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function renderTimestamps(filterQuery = "") {
+    const container = $("timestamps-list");
+    const segs = state.session.segments || [];
+    if (!segs.length) {
+      container.innerHTML = `<div class="empty-state">No timed segments available for this draft.</div>`;
+      return;
+    }
+    const q = filterQuery.trim().toLowerCase();
+    const filtered = q ? segs.filter((s) => String(s.text || "").toLowerCase().includes(q)) : segs;
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "No matching segments.";
+      container.replaceChildren(empty);
+      return;
+    }
+
+    container.innerHTML = "";
+    for (const seg of filtered) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-row";
+      btn.innerHTML = `<span class="seg-time">${formatTime(seg.start)}</span><span class="seg-text"></span>`;
+      btn.querySelector(".seg-text").textContent = seg.text;
+      btn.addEventListener("click", () => {
+        const audio = $("workspace-audio-player");
+        if (audio && audio.getAttribute("src")) {
+          audio.currentTime = Math.max(0, Number(seg.start || 0));
+          audio.play().catch(() => {});
+        } else {
+          showToast(`Timestamp ${formatTime(seg.start)} — load the original file to play from here.`);
+        }
+      });
+      container.appendChild(btn);
+    }
+  }
+
+  function wireViews() {
+    $("notes-editor").addEventListener("input", (event) => {
+      state.session.notes_text = event.target.value;
+      editorChanged();
+    });
+    document.querySelectorAll(".seg-btn").forEach((button) => {
+      button.addEventListener("click", () => selectView(button.dataset.view));
+    });
+    $("generate-notes-btn").addEventListener("click", async () => {
+      const text = state.session.transcript_text;
+      if (!text.trim()) return;
+      try {
+        const response = await api("/api/text/notes", jsonPost({ text }));
+        if (state.session.transcript_text !== text) return;
+        state.session.notes_text = response.notes;
+        $("notes-editor").value = response.notes;
+        editorChanged();
+      } catch (error) {
+        showToast(error.message, { isError: true });
+      }
+    });
+  }
+
+  function selectView(view) {
+    document.querySelectorAll(".seg-btn").forEach((button) => {
+      const active = button.dataset.view === view;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active);
+    });
+    document.querySelectorAll(".stage-pane").forEach((pane) => {
+      pane.classList.toggle("is-active", pane.id === "pane-" + view);
+    });
+  }
+
   async function init() {
     wireSidebar();
     wireUpload();
@@ -633,6 +717,7 @@
       editorChanged();
     });
     wireTools();
+    wireViews();
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
     state.session = { ...emptySession(), ...(data.session || {}) };

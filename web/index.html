@@ -168,6 +168,11 @@
               </div>
             </div>
 
+            <div class="segmented" role="group" aria-label="Workspace view">
+              <button type="button" class="seg-btn is-active" aria-pressed="true" data-view="editor">Transcript</button>
+              <button type="button" class="seg-btn" aria-pressed="false" data-view="timestamps">Timestamps</button>
+              <button type="button" class="seg-btn" aria-pressed="false" data-view="notes">Notes</button>
+            </div>
             <div class="toolbar-right">
               <button type="button" class="btn btn-secondary btn-sm anchor-tools" popovertarget="tools-popover" id="tools-menu-btn">
                 Tools ▾
@@ -232,6 +237,22 @@
                 <label for="transcript-editor" class="visually-hidden">Transcript editor</label>
                 <textarea id="transcript-editor" class="transcript-textarea scroller"
                   placeholder="Transcript text…"></textarea>
+              </div>
+
+              <div class="stage-pane scroller" id="pane-timestamps">
+                <div class="timestamps-list" id="timestamps-list">
+                  <div class="empty-state">No timed segments available for this draft.</div>
+                </div>
+              </div>
+
+              <div class="stage-pane" id="pane-notes">
+                <div class="notes-toolbar">
+                  <span class="muted">Extract local summary bullets &amp; action items from this transcript.</span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="generate-notes-btn">Generate Notes</button>
+                </div>
+                <label for="notes-editor" class="visually-hidden">Meeting notes editor</label>
+                <textarea id="notes-editor" class="transcript-textarea scroller"
+                  placeholder="Click Generate Notes to extract key points and action items locally."></textarea>
               </div>
 
             </div>

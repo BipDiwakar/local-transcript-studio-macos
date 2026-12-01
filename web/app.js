@@ -43,6 +43,8 @@
     close.addEventListener("click", () => el.remove());
     el.append(span, close);
     region.appendChild(el);
+    const notices = region.querySelectorAll(".toast");
+    if (notices.length > 2) notices[0].remove();
 
     if (durationMs > 0) {
       setTimeout(() => {
@@ -65,6 +67,10 @@
     };
     $("collapse-sidebar-btn").addEventListener("click", () => setCollapsed(true));
     $("expand-sidebar-btn").addEventListener("click", () => setCollapsed(false));
+    if (matchMedia("(max-width: 680px)").matches) setCollapsed(true, false);
+    $("sidebar").addEventListener("keydown", (event) => {
+      if (event.key === "Escape") setCollapsed(true);
+    });
   }
 
   function showStage(stage) {

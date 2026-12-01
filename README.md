@@ -2,7 +2,7 @@
 
 Local Transcript Studio is a Mac app for turning recordings into editable transcripts without uploading them to a service. Whisper models are downloaded on first use; transcription runs locally after that.
 
-This branch has a local API for file transcription, Live captions, saved projects, and exports. The desktop interface and installer are not included yet.
+The early release has a browser-based Studio for file transcription, editing, and exports. Live captions are available through the local API; the Live screen, project library, settings screens, and macOS installer are not included yet.
 
 ## Run locally
 
@@ -15,7 +15,9 @@ python -m pip install -r requirements.txt
 python -m uvicorn transcribe_local.server:app --host 127.0.0.1 --port 8765
 ```
 
-Open `http://127.0.0.1:8765/docs` to try the endpoints:
+Open `http://127.0.0.1:8765/` to use Studio. Choose or drop a recording, choose the spoken language and quality preset, then select **Transcribe File**. When the job finishes, edit the transcript, review its timestamps, or open **Export**. A draft can be reopened from the intake screen, and **Tools > Save to Projects** makes a named copy.
+
+Open `http://127.0.0.1:8765/docs` to try the underlying API endpoints:
 
 1. Upload audio or video with `POST /api/media/upload`. Its response contains a media ID and a preview URL.
 2. Send the media ID to `POST /api/transcribe/start`. Choose a language and quality preset, or keep the defaults.

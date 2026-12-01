@@ -59,6 +59,8 @@
     const processing = stage === "processing";
     $("dropzone").hidden = processing || Boolean(state.media);
     $("source-card").hidden = processing || !state.media;
+    $("transcribe-btn").hidden = !state.media || processing;
+    $("transcribe-btn").disabled = !state.bootstrap;
   }
 
   async function handleFileUpload(file) {
@@ -136,9 +138,75 @@
     });
   }
 
+  function fillSelect(selectEl, options, selectedValue) {
+    selectEl.innerHTML = "";
+    for (const opt of options) {
+      const el = document.createElement("option");
+      el.value = opt.value;
+      el.textContent = opt.label;
+      if (opt.disabled) el.disabled = true;
+      if (opt.value === selectedValue) el.selected = true;
+      selectEl.appendChild(el);
+    }
+  }
+
+  function updatePresetHint() {
+    const presets = state.bootstrap?.presets || [];
+    const quality = $("tx-quality").value;
+    const engine = $("tx-engine").value;
+    const preset = presets.find((p) => p.label === quality);
+    const hint = $("preset-hint");
+    if (!preset) {
+      hint.textContent = "";
+      return;
+    }
+    const isCached = Boolean(preset.cached?.[engine]);
+    const cacheText = isCached
+      ? `<span class="is-cached">Ready offline</span>`
+      : `Downloads ${preset.size} on first run`;
+    const ramText = preset.ram_warning
+      ? ` · <span class="is-warn">Heavy on 8 GB RAM</span>`
+      : "";
+    hint.innerHTML = `${preset.model} model · ${cacheText}${ramText}`;
+    $("tx-normalize").checked = Boolean(preset.normalize);
+  }
+
+  function applyBootstrap(data) {
+    state.bootstrap = data;
+    const settings = data.settings || {};
+    const options = (values) => values.map((value) => ({ value, label: value }));
+    const engines = data.engines.map((engine) => ({
+      value: engine.id,
+      label: engine.label + (engine.available ? "" : " (Unavailable)"),
+      disabled: !engine.available,
+    }));
+    fillSelect($("tx-language"), options(data.languages), data.session?.selected_language_label || settings.language_label);
+    fillSelect($("tx-quality"), options(data.presets.map((preset) => preset.label)), settings.quality_label);
+    fillSelect($("tx-engine"), engines, engines.find((engine) => engine.value === settings.engine && !engine.disabled)?.value || "faster-whisper");
+    fillSelect($("tx-vocab-profile"), [{ value: "", label: "None selected…" }, ...options(Object.keys(data.vocab_profiles || {}))], "");
+    $("tx-key-terms").value = data.session?.key_terms || "";
+    updatePresetHint();
+  }
+
+  function wireSettings() {
+    $("tx-quality").addEventListener("change", updatePresetHint);
+    $("tx-engine").addEventListener("change", updatePresetHint);
+    $("tx-vocab-profile").addEventListener("change", (event) => {
+      const terms = state.bootstrap?.vocab_profiles?.[event.target.value];
+      if (terms) {
+        $("tx-key-terms").value = terms;
+        $("tx-key-terms").dispatchEvent(new Event("input"));
+      }
+    });
+  }
+
   async function init() {
     wireSidebar();
     wireUpload();
+    showStage("intake");
+    wireSettings();
+    const data = await api("/api/bootstrap");
+    applyBootstrap(data);
     showStage("intake");
   }
 

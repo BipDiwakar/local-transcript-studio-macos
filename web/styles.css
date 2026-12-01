@@ -622,3 +622,62 @@ textarea {
   block-size: 36px;
   margin-block-start: 2px;
 }
+
+
+.intake-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.preset-hint {
+  font-size: 0.77rem;
+  color: var(--muted);
+  margin-block-start: -4px;
+}
+
+.preset-hint .is-warn {
+  color: var(--warning);
+}
+
+.preset-hint .is-cached {
+  color: var(--success);
+}
+
+.accordion {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(244, 239, 232, 0.02);
+}
+
+.accordion summary {
+  padding: 10px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.accordion[open] summary {
+  color: var(--ink);
+}
+
+.accordion-body {
+  padding: 2px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  inline-size: auto;
+}

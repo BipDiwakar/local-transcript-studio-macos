@@ -87,6 +87,55 @@
               <div class="file-quality-hint" id="file-quality-hint"></div>
               <audio aria-label="Original recording" id="intake-audio-player" controls preload="metadata" class="audio-player"></audio>
             </div>
+            <!-- Setup Form (Visible during 1A & 1B, hidden during active processing) -->
+            <form id="transcribe-form" class="intake-form">
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="tx-language">Spoken Language</label>
+                  <select id="tx-language" name="language_label">
+                    <option value="English">English</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="tx-quality">Quality Preset</label>
+                  <select id="tx-quality" name="quality_label">
+                    <option value="Balanced">Balanced</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="preset-hint" id="preset-hint"></div>
+
+              <details class="accordion" id="vocab-accordion">
+                <summary>Advanced options &amp; custom vocabulary</summary>
+                <div class="accordion-body">
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="tx-engine">Processing Engine</label>
+                      <select id="tx-engine" name="engine"></select>
+                    </div>
+                    <div class="field">
+                      <label for="tx-vocab-profile">Vocabulary Profile</label>
+                      <select id="tx-vocab-profile">
+                        <option value="">None selected…</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="tx-key-terms">Key terms, names &amp; acronyms</label>
+                    <textarea id="tx-key-terms" rows="2" placeholder="API, KPI, speaker names…"></textarea>
+                  </div>
+                  <label class="checkbox-row" for="tx-normalize">
+                    <input type="checkbox" id="tx-normalize" checked />
+                    <span>Speech-safe loudness &amp; rumble cleanup</span>
+                  </label>
+                </div>
+              </details>
+
+              <button type="submit" class="btn btn-primary btn-lg full-width" id="transcribe-btn" hidden>
+                Transcribe File
+              </button>
+            </form>
           </div>
         </div>
       </section>

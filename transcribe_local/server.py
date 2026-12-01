@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
-from .formatting import cleanup_transcript, refine_transcript_format, reliability_warnings
+from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings
 from .media import (
     MediaError,
     analyze_audio,
@@ -145,6 +145,11 @@ def clean_text(payload: TextTransformPayload) -> dict[str, str]:
 @app.post("/api/text/format")
 def format_text(payload: TextTransformPayload) -> dict[str, str]:
     return {"text": refine_transcript_format(payload.text)}
+
+
+@app.post("/api/text/notes")
+def generate_notes(payload: TextTransformPayload) -> dict[str, str]:
+    return {"notes": meeting_notes(payload.text)}
 
 
 def _preset_payload() -> list[dict[str, Any]]:

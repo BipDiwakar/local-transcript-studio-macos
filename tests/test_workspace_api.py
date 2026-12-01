@@ -40,3 +40,15 @@ def test_cleanup_and_format_are_non_destructive(client, tmp_path, monkeypatch):
     formatted = client.post("/api/text/format", json={"text": "we can test the API today."}).json()["text"]
     assert formatted == "We can test the API today."
     assert storage.load_session()["transcript_text"] == original
+
+
+def test_meeting_notes_include_detected_actions(client):
+    response = client.post(
+        "/api/text/notes",
+        json={"text": "The release is ready. We need to verify PDF exports before Friday."},
+    )
+    assert response.status_code == 200
+    notes = response.json()["notes"]
+    assert "Summary" in notes
+    assert "Action Items" in notes
+    assert "verify PDF exports" in notes

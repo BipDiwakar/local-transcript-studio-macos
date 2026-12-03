@@ -2,7 +2,7 @@
 
 Local Transcript Studio is a Mac app for turning recordings into editable transcripts without uploading them to a service. Whisper models are downloaded on first use; transcription runs locally after that.
 
-The early release has a browser-based Studio for file transcription, editing, and exports. Live captions are available through the local API; the Live screen, project library, settings screens, and macOS installer are not included yet.
+The early release has a browser-based Studio for file transcription, editing, exports, and Live captions. It also includes a project library, vocabulary profiles, and storage settings. The macOS installer is not included yet.
 
 ## Run locally
 
@@ -27,13 +27,13 @@ Run the API on loopback only. Uploaded media and job results are temporary and b
 
 ## Workspace and exports
 
-Use the project endpoints to keep a named copy of a transcript. Drafts are stored separately, so clearing a draft does not delete saved projects. Projects, preferences, and vocabulary are stored in the app's local Application Support folder.
+Open **Projects** to find, reopen, or rename a saved transcript. Drafts are stored separately, so clearing a draft does not delete saved projects. **Vocabulary** saves reusable terms you can apply to a transcription. **Settings** manages defaults, cached speech models, and temporary uploads. Projects, preferences, and vocabulary are stored in the app's local Application Support folder.
 
 `POST /api/export` saves TXT, DOCX, PDF, SRT, or VTT files. The response gives the saved filenames and folder. Use the timestamped template or provide original segments when you need caption timings.
 
 ## Live captions
 
-On macOS, connect to `ws://127.0.0.1:8765/api/live` and send `{"action":"start"}`. The start command accepts a microphone index from `GET /api/devices`, a language, and a model. The socket streams status and captions. Send `pause`, `resume`, `clear`, or `stop` as the action. Stop flushes the last caption before the connection closes.
+On macOS, open **Live Mic** and select an audio input, language, and model. Select **Start Listening** and use **Pause** or **Stop** as needed. Open the captions in the editor or save them directly as a project. The underlying `/api/live` WebSocket streams status and captions.
 
 Live requires microphone access for the process launching FFmpeg. File transcription and Live take turns using the speech model. This version does not translate Live speech or save the microphone audio.
 

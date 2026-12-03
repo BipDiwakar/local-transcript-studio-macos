@@ -304,6 +304,54 @@ body {
   flex-shrink: 0;
 }
 
+/* Vocabulary */
+.vocab-grid {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.vocab-profiles-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-block-size: 360px;
+  overflow-y: auto;
+}
+
+.vocab-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+.vocab-item-btn {
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  flex: 1;
+}
+
+.vocab-editor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vocab-actions {
+  display: flex;
+  gap: 8px;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;

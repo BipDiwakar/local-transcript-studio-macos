@@ -780,6 +780,7 @@
       section.classList.toggle("is-active", section.id === "page-" + page);
     }
     if (page === "library") loadProjects();
+    if (page === "vocab") renderVocabulary();
     if (matchMedia("(max-width: 680px)").matches) {
       $("app-shell").classList.add("sidebar-collapsed");
       $("expand-sidebar-btn").hidden = false;
@@ -1117,10 +1118,84 @@
     showToast("Deleted " + project.name);
   }
 
+  function renderVocabulary() {
+    const container = $("vocab-profiles-list");
+    const profiles = state.bootstrap?.vocab_profiles || {};
+    const names = Object.keys(profiles).sort();
+    const quickSelect = $("tx-vocab-profile");
+    const selected = quickSelect.value;
+    fillSelect(quickSelect, [{ value: "", label: "None selected…" },
+      ...names.map((name) => ({ value: name, label: name }))], selected);
+
+    if (!names.length) {
+      container.innerHTML = `<div class="empty-state">No profiles saved yet.</div>`;
+      return;
+    }
+    container.innerHTML = "";
+    for (const name of names) {
+      const row = document.createElement("div");
+      row.className = "vocab-item";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "vocab-item-btn";
+      btn.textContent = name;
+      btn.addEventListener("click", () => {
+        $("vocab-name").value = name;
+        $("vocab-terms").value = profiles[name];
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-ghost btn-xs";
+      del.textContent = "Delete";
+      del.addEventListener("click", async () => {
+        const ok = await confirmModal("Delete Vocabulary Profile?", `Remove "${name}"?`);
+        if (!ok) return;
+        try {
+          const result = await api("/api/vocab/" + encodeURIComponent(name), { method: "DELETE" });
+          state.bootstrap.vocab_profiles = result.profiles;
+          if ($("vocab-name").value === name) $("vocab-form").reset();
+          renderVocabulary();
+          showToast("Removed vocabulary profile");
+        } catch (error) {
+          showToast(error.message, { isError: true });
+        }
+      });
+      row.append(btn, del);
+      container.appendChild(row);
+    }
+  }
+
+  function wireVocabulary() {
+    $("vocab-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        const result = await api("/api/vocab", jsonPost({
+          name: $("vocab-name").value,
+          terms: $("vocab-terms").value,
+        }));
+        state.bootstrap.vocab_profiles = result.profiles;
+        renderVocabulary();
+        showToast("Saved vocabulary profile");
+      } catch (error) {
+        showToast(error.message, { isError: true });
+      }
+    });
+    $("vocab-apply-btn").addEventListener("click", () => {
+      const terms = $("vocab-terms").value.trim();
+      if (!terms || state.stage === "processing") return;
+      $("tx-key-terms").value = terms;
+      $("tx-key-terms").dispatchEvent(new Event("input"));
+      switchPage("transcribe");
+      showStage("intake");
+      showToast("Applied vocabulary to Transcribe");
+    });
+  }
+
   async function init() {
     wireSidebar();
     wireLive();
     wireLibrary();
+    wireVocabulary();
     wireUpload();
     showStage("intake");
     wireSettings();

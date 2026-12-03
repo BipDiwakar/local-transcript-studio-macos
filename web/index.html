@@ -49,6 +49,12 @@
           <span>Projects</span>
           <span class="nav-badge" id="nav-projects-count" hidden>0</span>
         </button>
+        <button type="button" class="nav-item" data-page="vocab">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 4.5h10M3 8h7M3 11.5h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          <span>Vocabulary</span>
+        </button>
       </nav>
     </aside>
 
@@ -393,6 +399,39 @@
           </search>
 
           <div class="projects-list" id="projects-list"></div>
+        </div>
+      </section>
+      <!-- PAGE: VOCABULARY -->
+      <section class="page" id="page-vocab" aria-label="Vocabulary profiles">
+        <div class="page-wrap secondary-wrap scroller">
+          <header class="page-header">
+            <div>
+              <h1>Vocabulary Profiles</h1>
+              <p class="muted">Save names, acronyms, and domain terms to boost Whisper spelling accuracy.</p>
+            </div>
+          </header>
+
+          <div class="vocab-grid">
+            <div class="card vocab-list-card">
+              <h2>Saved Profiles</h2>
+              <div id="vocab-profiles-list" class="vocab-profiles-list scroller"></div>
+            </div>
+
+            <form class="card vocab-editor-card" id="vocab-form">
+              <div class="field">
+                <label for="vocab-name">Profile Name</label>
+                <input type="text" id="vocab-name" required placeholder="e.g. Research Meeting, Client Call" />
+              </div>
+              <div class="field">
+                <label for="vocab-terms">Key Terms (comma or newline separated)</label>
+                <textarea id="vocab-terms" rows="9" required placeholder="API, KPI, proper nouns…"></textarea>
+              </div>
+              <div class="vocab-actions">
+                <button type="submit" class="btn btn-primary">Save Profile</button>
+                <button type="button" class="btn btn-secondary" id="vocab-apply-btn">Apply to Transcribe</button>
+              </div>
+            </form>
+          </div>
         </div>
       </section>
     </main>

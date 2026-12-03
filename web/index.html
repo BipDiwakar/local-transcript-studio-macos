@@ -40,6 +40,15 @@
           </svg>
           <span>Live Mic</span>
         </button>
+
+        <div class="nav-group-label">Library</div>
+        <button type="button" class="nav-item" data-page="library">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h2.4l1.3 1.5H12A1.5 1.5 0 0 1 13.5 6v5.5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5v-7Z" stroke="currentColor" stroke-width="1.4"/>
+          </svg>
+          <span>Projects</span>
+          <span class="nav-badge" id="nav-projects-count" hidden>0</span>
+        </button>
       </nav>
     </aside>
 
@@ -362,6 +371,26 @@
               <span class="muted">Click Start Listening to transcribe speech locally in real time.</span>
             </div>
           </div>
+        </div>
+      </section>
+      <!-- PAGE: LIBRARY -->
+      <section class="page" id="page-library" aria-label="Saved projects library">
+        <div class="page-wrap secondary-wrap scroller">
+          <header class="page-header">
+            <div>
+              <h1>Projects</h1>
+              <p class="muted">Reopen, rename, or organize saved transcripts.</p>
+            </div>
+
+          </header>
+
+          <search class="library-search">
+            <label for="library-search-input" class="visually-hidden">Filter projects</label>
+            <input type="search" id="library-search-input" placeholder="Search projects by name, filename, or text…"
+              autocorrect="off" autocapitalize="none" spellcheck="false" />
+          </search>
+
+          <div class="projects-list" id="projects-list"></div>
         </div>
       </section>
     </main>

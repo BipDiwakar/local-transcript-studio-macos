@@ -253,6 +253,57 @@ body {
   color: var(--accent-strong);
 }
 
+/* Library */
+.projects-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.project-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.project-info {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.project-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-block-start: 2px;
+}
+
+.project-preview {
+  font-size: 0.82rem;
+  color: var(--quiet);
+  margin-block-start: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;

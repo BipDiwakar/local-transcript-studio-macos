@@ -6,7 +6,7 @@
   });
 
   const state = {
-    liveSocket: null, liveState: "idle", liveSegments: [], liveText: "",
+    projects: [], liveSocket: null, liveState: "idle", liveSegments: [], liveText: "",
     stage: "intake", media: null, uploading: false, bootstrap: null, activeJobId: null,
     session: emptySession(), lastRunInfo: "",
     autosaveTimer: null, pendingSave: Promise.resolve(),
@@ -492,6 +492,7 @@
       state.session.current_project_file = saved.file;
       updateStageMeta();
       editorChanged();
+      loadProjects();
       showToast(`Saved project "${saved.name}"`);
     } catch (err) {
       showToast(err.message, { isError: true });
@@ -778,6 +779,7 @@
     for (const section of document.querySelectorAll(".page")) {
       section.classList.toggle("is-active", section.id === "page-" + page);
     }
+    if (page === "library") loadProjects();
     if (matchMedia("(max-width: 680px)").matches) {
       $("app-shell").classList.add("sidebar-collapsed");
       $("expand-sidebar-btn").hidden = false;
@@ -948,15 +950,129 @@
     if (!clip.name) return;
     try {
       const project = await api("/api/projects", jsonPost(clip));
+      loadProjects();
       showToast("Saved project: " + project.name);
     } catch (error) {
       showToast(error.message, { isError: true });
     }
   }
 
+  function updateProjectBadge(count) {
+    const badge = $("nav-projects-count");
+    if (count > 0) {
+      badge.textContent = String(count);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  async function loadProjects() {
+    try {
+      const data = await api("/api/projects");
+      state.projects = data.projects || [];
+      updateProjectBadge(state.projects.length);
+      renderProjects();
+    } catch (err) {
+      showToast(err.message, { isError: true });
+    }
+  }
+
+  function renderProjects() {
+    const list = $("projects-list");
+    const q = ($("library-search-input").value || "").trim().toLowerCase();
+    const filtered = state.projects.filter((p) => {
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.source_filename.toLowerCase().includes(q) ||
+        p.preview.toLowerCase().includes(q)
+      );
+    });
+
+    if (!filtered.length) {
+      list.innerHTML = `<div class="empty-state">${q ? "No matching projects." : "No saved projects yet."}</div>`;
+      return;
+    }
+
+    list.innerHTML = "";
+    for (const proj of filtered) {
+      const row = document.createElement("div");
+      row.className = "project-row";
+
+      const info = document.createElement("div");
+      info.className = "project-info";
+      info.innerHTML = `
+        <div class="project-title-line">
+          <strong></strong>
+          <span class="badge"></span>
+        </div>
+        <div class="project-meta"></div>
+        <div class="project-preview"></div>
+      `;
+      info.querySelector("strong").textContent = proj.name;
+      info.querySelector(".badge").textContent = proj.selected_language_label || "English";
+      info.querySelector(".project-meta").textContent =
+        `${proj.source_filename || "Manual draft"} · ${proj.word_count} words · ${proj.segment_count} segments · ${proj.saved_at.replace("T", " ").slice(0, 16)}`;
+      info.querySelector(".project-preview").textContent = proj.preview || "Empty transcript";
+
+      const actions = document.createElement("div");
+      actions.className = "project-actions";
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "btn btn-primary btn-sm";
+      openBtn.textContent = "Open";
+      openBtn.addEventListener("click", () => openSavedProject(proj.file));
+
+      actions.append(openBtn);
+      row.append(info, actions);
+      list.appendChild(row);
+    }
+  }
+
+  async function openSavedProject(projectFile) {
+    if (state.stage === "processing") {
+      showToast("Finish the current transcription first");
+      return;
+    }
+    try {
+      const project = await api("/api/projects/" + encodeURIComponent(projectFile));
+      if (state.stage === "processing") return;
+      if (state.session.transcript_text.trim() && state.session.current_project_file !== projectFile &&
+        !await confirmModal("Open saved project?", "Opening this project replaces the current draft.", "Open Project")) return;
+      state.media = null;
+      state.lastRunInfo = "";
+      state.session = {
+        ...emptySession(),
+        ...project,
+        project_name: project.name,
+        current_project_file: project.file || projectFile,
+      };
+      $("tx-key-terms").value = state.session.key_terms;
+      $("tx-language").value = state.session.selected_language_label;
+      $("warning-banner").hidden = true;
+      $("export-status").hidden = true;
+      renderFile();
+      setTranscriptState(state.session.transcript_text, state.session.segments);
+      selectView("editor");
+      showExport(false);
+      switchPage("transcribe");
+      showStage("workspace");
+      $("transcript-editor").focus();
+    } catch (error) {
+      showToast(error.message, { isError: true });
+    }
+  }
+
+  function wireLibrary() {
+    $("library-search-input").addEventListener("input", renderProjects);
+  }
+
   async function init() {
     wireSidebar();
     wireLive();
+    wireLibrary();
     wireUpload();
     showStage("intake");
     wireSettings();
@@ -973,6 +1089,7 @@
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
     loadLiveOptions(data);
+    loadProjects();
     state.session = { ...emptySession(), ...(data.session || {}) };
     setTranscriptState(state.session.transcript_text, state.session.segments, { save: false });
     showStage("intake");

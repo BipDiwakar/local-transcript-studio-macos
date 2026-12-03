@@ -6,6 +6,7 @@
   });
 
   const state = {
+    liveSocket: null, liveState: "idle", liveSegments: [], liveText: "",
     stage: "intake", media: null, uploading: false, bootstrap: null, activeJobId: null,
     session: emptySession(), lastRunInfo: "",
     autosaveTimer: null, pendingSave: Promise.resolve(),
@@ -65,6 +66,9 @@
       $("expand-sidebar-btn").hidden = !closed;
       if (moveFocus) $(closed ? "expand-sidebar-btn" : "collapse-sidebar-btn").focus();
     };
+    document.querySelectorAll(".nav-item").forEach((button) => {
+      button.addEventListener("click", () => switchPage(button.dataset.page));
+    });
     $("collapse-sidebar-btn").addEventListener("click", () => setCollapsed(true));
     $("expand-sidebar-btn").addEventListener("click", () => setCollapsed(false));
     if (matchMedia("(max-width: 680px)").matches) setCollapsed(true, false);
@@ -764,8 +768,128 @@
     }
   }
 
+  function switchPage(page) {
+    for (const button of document.querySelectorAll(".nav-item")) {
+      const active = button.dataset.page === page;
+      button.classList.toggle("is-active", active);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+    for (const section of document.querySelectorAll(".page")) {
+      section.classList.toggle("is-active", section.id === "page-" + page);
+    }
+    if (matchMedia("(max-width: 680px)").matches) {
+      $("app-shell").classList.add("sidebar-collapsed");
+      $("expand-sidebar-btn").hidden = false;
+      document.querySelector("#page-" + page + " h1")?.focus();
+    }
+  }
+
+  function liveStatus(status) {
+    state.liveState = status;
+    const active = status !== "idle";
+    $("live-status-text").textContent = {
+      idle: "Idle", starting: "Connecting…", listening: "Listening", paused: "Paused", stopping: "Finishing…",
+    }[status];
+    $("live-status-dot").classList.toggle("is-listening", status === "listening");
+    $("live-status-dot").classList.toggle("is-paused", status === "paused");
+    $("live-start-btn").disabled = active || !state.bootstrap;
+    $("live-stop-btn").disabled = !["listening", "paused"].includes(status);
+    for (const id of ["live-device", "live-language", "live-model", "live-engine"]) $(id).disabled = active;
+    if (!active) $("live-vu-fill").style.width = "0%";
+  }
+
+  function resetLiveCaptions() {
+    state.liveSegments = [];
+    state.liveText = "";
+    $("live-confirmed").replaceChildren();
+    $("live-partial").hidden = true;
+    $("live-empty").hidden = false;
+    $("live-timer").textContent = "00:00";
+  }
+
+  function connectLive() {
+    if (state.liveSocket || !state.bootstrap) return;
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(protocol + "//" + location.host + "/api/live");
+    state.liveSocket = socket;
+    liveStatus("starting");
+    socket.onopen = () => socket.send(JSON.stringify({
+      action: "start",
+      device_index: $("live-device").value || "0",
+      language_label: $("live-language").value,
+      model_name: $("live-model").value,
+      engine: $("live-engine").value,
+      key_terms: $("tx-key-terms").value,
+    }));
+    socket.onmessage = (event) => {
+      if (state.liveSocket !== socket) return;
+      const message = JSON.parse(event.data);
+      if (message.type === "status") {
+        if (state.liveState === "starting" && message.state === "listening") resetLiveCaptions();
+        liveStatus(message.state === "stopped" ? "idle" : message.state);
+      } else if (message.type === "level") {
+        $("live-vu-fill").style.width = Math.round((message.level || 0) * 100) + "%";
+        $("live-timer").textContent = formatTime(message.elapsed);
+      } else if (message.type === "partial") {
+        $("live-partial").textContent = message.text;
+        $("live-partial").hidden = !message.text;
+        $("live-empty").hidden = Boolean(message.text || state.liveText);
+      } else if (message.type === "committed") {
+        state.liveSegments.push(message.segment);
+        state.liveText = message.full_text;
+        const paragraphs = state.liveText.split("\n\n").map((text) => {
+          const paragraph = document.createElement("p");
+          paragraph.textContent = text;
+          return paragraph;
+        });
+        $("live-confirmed").replaceChildren(...paragraphs);
+        $("live-empty").hidden = true;
+        $("live-partial").hidden = true;
+      } else if (message.type === "error") {
+        showToast(message.message, { isError: true });
+        socket.close();
+      }
+      $("live-canvas").scrollTop = $("live-canvas").scrollHeight;
+    };
+    socket.onerror = () => showToast("Could not connect to Live", { isError: true });
+    socket.onclose = () => {
+      if (state.liveSocket !== socket) return;
+      state.liveSocket = null;
+      liveStatus("idle");
+    };
+  }
+
+  function wireLive() {
+    $("live-start-btn").addEventListener("click", connectLive);
+    $("live-stop-btn").addEventListener("click", () => {
+      if (state.liveSocket?.readyState !== WebSocket.OPEN) return;
+      liveStatus("stopping");
+      state.liveSocket.send(JSON.stringify({ action: "stop" }));
+    });
+    liveStatus("idle");
+  }
+
+  function loadLiveOptions(data) {
+    fillSelect($("live-language"), data.languages.map((label) => ({ value: label, label })), data.settings.language_label);
+    fillSelect($("live-model"), data.live_models.map((model) => ({ value: model.id, label: model.label })), data.settings.live_model);
+    fillSelect($("live-engine"), data.engines.map((engine) => ({
+      value: engine.id, label: engine.label, disabled: !engine.available,
+    })), data.settings.engine);
+    fillSelect($("live-device"), [{ value: "0", label: "Default microphone" }], "0");
+    api("/api/devices").then(({ audio_devices }) => {
+      if (audio_devices.length) {
+        fillSelect($("live-device"), audio_devices.map((device) => ({
+          value: device.index, label: device.name,
+        })), data.settings.mic_device_index);
+      }
+    }).catch(() => {});
+    liveStatus("idle");
+  }
+
   async function init() {
     wireSidebar();
+    wireLive();
     wireUpload();
     showStage("intake");
     wireSettings();
@@ -781,6 +905,7 @@
     wireExports();
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
+    loadLiveOptions(data);
     state.session = { ...emptySession(), ...(data.session || {}) };
     setTranscriptState(state.session.transcript_text, state.session.segments, { save: false });
     showStage("intake");

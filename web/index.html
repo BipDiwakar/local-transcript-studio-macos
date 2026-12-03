@@ -33,6 +33,13 @@
           </svg>
           <span>Transcribe</span>
         </button>
+        <button type="button" class="nav-item" data-page="live">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="5.75" y="2" width="4.5" height="7.5" rx="2.25" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2M6 14h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          <span>Live Mic</span>
+        </button>
       </nav>
     </aside>
 
@@ -289,6 +296,65 @@
               <audio id="workspace-audio-player" controls preload="metadata" class="audio-player dock-player"></audio>
             </div>
           </footer>
+        </div>
+      </section>
+      <!-- PAGE: LIVE MIC -->
+      <section class="page" id="page-live" aria-label="Live transcription">
+        <div class="page-wrap">
+          <header class="page-header">
+            <div>
+              <h1>Live Mic Transcription</h1>
+              <p class="muted">Real-time offline speech capture via your microphone or virtual audio loop.</p>
+            </div>
+
+          </header>
+
+          <div class="live-controls card">
+            <div class="form-row-4">
+              <div class="field">
+                <label for="live-device">Audio Input</label>
+                <select id="live-device"></select>
+              </div>
+              <div class="field">
+                <label for="live-language">Language</label>
+                <select id="live-language"></select>
+              </div>
+              <div class="field">
+                <label for="live-model">Live Model</label>
+                <select id="live-model"></select>
+              </div>
+              <div class="field">
+                <label for="live-engine">Engine</label>
+                <select id="live-engine"></select>
+              </div>
+            </div>
+
+            <div class="live-transport">
+              <div class="transport-btns">
+                <button type="button" class="btn btn-primary" id="live-start-btn">Start Listening</button>
+
+                <button type="button" class="btn btn-danger" id="live-stop-btn" disabled>Stop</button>
+
+              </div>
+              <div class="live-meter-wrap">
+                <div class="live-status-dot" id="live-status-dot"></div>
+                <span id="live-status-text" role="status">Idle</span>
+                <div class="vu-track" aria-hidden="true">
+                  <div class="vu-fill" id="live-vu-fill" style="width: 0%"></div>
+                </div>
+                <span class="mono" id="live-timer">00:00</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="live-canvas card scroller" id="live-canvas">
+            <div class="live-confirmed" id="live-confirmed"></div>
+            <div class="live-partial" id="live-partial" hidden></div>
+            <div class="live-idle-prompt" id="live-empty">
+              <strong>Ready when you are</strong>
+              <span class="muted">Click Start Listening to transcribe speech locally in real time.</span>
+            </div>
+          </div>
         </div>
       </section>
     </main>

@@ -907,7 +907,8 @@
       if (audio_devices.length) {
         fillSelect($("live-device"), audio_devices.map((device) => ({
           value: device.index, label: device.name,
-        })), data.settings.mic_device_index);
+        })), state.bootstrap.settings.mic_device_index);
+        loadPreferences(state.bootstrap);
       }
     }).catch(() => {});
     liveStatus("idle");
@@ -1191,11 +1192,63 @@
     });
   }
 
+  function loadPreferences(data) {
+    for (const [target, source] of [
+      ["set-engine", "tx-engine"], ["set-quality", "tx-quality"], ["set-language", "tx-language"],
+      ["set-device", "live-device"],
+    ]) {
+      $(target).replaceChildren(...Array.from($(source).options, (option) => option.cloneNode(true)));
+    }
+    const settings = data.settings;
+    for (const [target, key] of [
+      ["set-engine", "engine"], ["set-quality", "quality_label"], ["set-language", "language_label"],
+      ["set-device", "mic_device_index"],
+    ]) {
+      const field = $(target);
+      const option = Array.from(field.options).find((item) => item.value === settings[key] && !item.disabled);
+      if (option) field.value = option.value;
+      else field.selectedIndex = 0;
+    }
+  }
+
+  function wirePreferences() {
+    $("settings-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!state.bootstrap) return;
+      const button = event.submitter;
+      if (button) button.disabled = true;
+      try {
+        const { settings } = await api("/api/settings", jsonPost({
+          engine: $("set-engine").value,
+          quality_label: $("set-quality").value,
+          language_label: $("set-language").value,
+          mic_device_index: $("set-device").value,
+        }));
+        state.bootstrap.settings = settings;
+        $("tx-engine").value = settings.engine;
+        $("tx-quality").value = settings.quality_label;
+        $("tx-language").value = settings.language_label;
+        if (!state.liveSocket) {
+          $("live-engine").value = settings.engine;
+          $("live-language").value = settings.language_label;
+          $("live-device").value = settings.mic_device_index;
+        }
+        updatePresetHint();
+        showToast("Saved defaults");
+      } catch (error) {
+        showToast(error.message, { isError: true });
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+  }
+
   async function init() {
     wireSidebar();
     wireLive();
     wireLibrary();
     wireVocabulary();
+    wirePreferences();
     wireUpload();
     showStage("intake");
     wireSettings();
@@ -1212,6 +1265,7 @@
     const data = await api("/api/bootstrap");
     applyBootstrap(data);
     loadLiveOptions(data);
+    loadPreferences(data);
     loadProjects();
     state.session = { ...emptySession(), ...(data.session || {}) };
     setTranscriptState(state.session.transcript_text, state.session.segments, { save: false });

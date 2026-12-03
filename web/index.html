@@ -56,6 +56,16 @@
           <span>Vocabulary</span>
         </button>
       </nav>
+
+      <div class="sidebar-footer">
+        <button type="button" class="nav-item" data-page="settings">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M12.1 3.9l-.9.9M4.8 11.2l-.9.9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+          <span>Settings</span>
+        </button>
+      </div>
     </aside>
 
     <main class="main-area" id="main-area">
@@ -431,6 +441,44 @@
                 <button type="button" class="btn btn-secondary" id="vocab-apply-btn">Apply to Transcribe</button>
               </div>
             </form>
+          </div>
+        </div>
+      </section>
+      <!-- PAGE: SETTINGS -->
+      <section class="page" id="page-settings" aria-label="Settings and storage">
+        <div class="page-wrap secondary-wrap scroller">
+          <header class="page-header">
+            <div>
+              <h1>Settings &amp; Storage</h1>
+              <p class="muted">Manage defaults, hardware acceleration, exports folder, and cached Whisper models.</p>
+            </div>
+          </header>
+
+          <div class="settings-overview">
+          <form class="card settings-card" id="settings-form">
+            <h2>Default Preferences</h2>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="set-engine">Default Transcription Engine</label>
+                <select id="set-engine"></select>
+              </div>
+              <div class="field">
+                <label for="set-quality">Default Quality Preset</label>
+                <select id="set-quality"></select>
+              </div>
+              <div class="field">
+                <label for="set-language">Default Language</label>
+                <select id="set-language"></select>
+              </div>
+              <div class="field">
+                <label for="set-device">Default Live Microphone</label>
+                <select id="set-device"></select>
+              </div>
+            </div>
+            <div class="settings-actions">
+              <button type="submit" class="btn btn-primary">Save Defaults</button>
+            </div>
+          </form>
           </div>
         </div>
       </section>

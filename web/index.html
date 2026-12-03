@@ -160,6 +160,7 @@
           </div>
           <div class="intake-links">
             <button type="button" class="link-pill" id="resume-session-btn" hidden></button>
+            <button type="button" class="link-quiet" id="goto-live-btn">Need live dictation? Switch to Live Mic →</button>
           </div>
         </div>
         <!-- STAGE 2: FOCUSED TRANSCRIPT STUDIO WORKSPACE (ONLY SHOWN WHEN TRANSCRIPT EXISTS) -->
@@ -307,6 +308,10 @@
               <p class="muted">Real-time offline speech capture via your microphone or virtual audio loop.</p>
             </div>
 
+            <div class="live-header-actions" id="live-export-actions" hidden>
+              <button type="button" class="btn btn-secondary btn-sm" id="live-to-editor-btn">Open in Editor</button>
+              <button type="button" class="btn btn-primary btn-sm" id="live-save-project-btn">Save Project</button>
+            </div>
           </header>
 
           <div class="live-controls card">
@@ -333,7 +338,9 @@
               <div class="transport-btns">
                 <button type="button" class="btn btn-primary" id="live-start-btn">Start Listening</button>
 
+                <button type="button" class="btn btn-secondary" id="live-pause-btn" disabled>Pause</button>
                 <button type="button" class="btn btn-danger" id="live-stop-btn" disabled>Stop</button>
+                <button type="button" class="btn btn-ghost" id="live-clear-btn">Clear</button>
 
               </div>
               <div class="live-meter-wrap">

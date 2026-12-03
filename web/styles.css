@@ -239,6 +239,20 @@ body {
   .form-row-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+.link-quiet {
+  border: 0;
+  background: transparent;
+  color: var(--quiet);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.link-quiet:hover {
+  color: var(--accent-strong);
+}
+
 :focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;

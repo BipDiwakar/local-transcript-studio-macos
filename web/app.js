@@ -795,11 +795,14 @@
     $("live-status-dot").classList.toggle("is-paused", status === "paused");
     $("live-start-btn").disabled = active || !state.bootstrap;
     $("live-stop-btn").disabled = !["listening", "paused"].includes(status);
+    $("live-pause-btn").disabled = $("live-stop-btn").disabled;
+    $("live-pause-btn").textContent = status === "paused" ? "Resume" : "Pause";
     for (const id of ["live-device", "live-language", "live-model", "live-engine"]) $(id).disabled = active;
     if (!active) $("live-vu-fill").style.width = "0%";
   }
 
   function resetLiveCaptions() {
+    $("live-export-actions").hidden = true;
     state.liveSegments = [];
     state.liveText = "";
     $("live-confirmed").replaceChildren();
@@ -826,7 +829,10 @@
       if (state.liveSocket !== socket) return;
       const message = JSON.parse(event.data);
       if (message.type === "status") {
-        if (state.liveState === "starting" && message.state === "listening") resetLiveCaptions();
+        if (state.liveState === "starting" && message.state === "listening") {
+          resetLiveCaptions();
+          state.liveLanguage = $("live-language").value;
+        }
         liveStatus(message.state === "stopped" ? "idle" : message.state);
       } else if (message.type === "level") {
         $("live-vu-fill").style.width = Math.round((message.level || 0) * 100) + "%";
@@ -846,6 +852,9 @@
         $("live-confirmed").replaceChildren(...paragraphs);
         $("live-empty").hidden = true;
         $("live-partial").hidden = true;
+        $("live-export-actions").hidden = !state.liveText.trim();
+      } else if (message.type === "cleared") {
+        resetLiveCaptions();
       } else if (message.type === "error") {
         showToast(message.message, { isError: true });
         socket.close();
@@ -867,6 +876,20 @@
       liveStatus("stopping");
       state.liveSocket.send(JSON.stringify({ action: "stop" }));
     });
+    $("goto-live-btn").addEventListener("click", () => switchPage("live"));
+    $("live-pause-btn").addEventListener("click", () => liveCommand(state.liveState === "paused" ? "resume" : "pause"));
+    $("live-clear-btn").addEventListener("click", () => {
+      if (state.liveSocket?.readyState === WebSocket.OPEN) liveCommand("clear");
+      else resetLiveCaptions();
+    });
+    $("live-to-editor-btn").addEventListener("click", async () => {
+      if (!state.liveText.trim()) return;
+      if (state.session.transcript_text.trim() && !await confirmModal(
+        "Replace current draft?", "Save the current draft as a project to keep it.", "Replace Draft"
+      )) return;
+      if (acceptLiveDraft()) $("transcript-editor").focus();
+    });
+    $("live-save-project-btn").addEventListener("click", saveLiveProject);
     liveStatus("idle");
   }
 
@@ -885,6 +908,50 @@
       }
     }).catch(() => {});
     liveStatus("idle");
+  }
+
+  function liveCommand(action) {
+    if (state.liveSocket?.readyState === WebSocket.OPEN) {
+      state.liveSocket.send(JSON.stringify({ action }));
+    }
+  }
+
+  function acceptLiveDraft() {
+    if (!state.liveText.trim() || state.stage === "processing") return false;
+    state.media = null;
+    state.lastRunInfo = "";
+    state.session = {
+      ...emptySession(),
+      source_filename: "Live Microphone",
+      selected_language_label: state.liveLanguage,
+      transcript_text: state.liveText,
+      segments: [...state.liveSegments],
+    };
+    setTranscriptState(state.session.transcript_text, state.session.segments);
+    selectView("editor");
+    showExport(false);
+    switchPage("transcribe");
+    showStage("workspace");
+    return true;
+  }
+
+  async function saveLiveProject() {
+    const clip = {
+      name: "",
+      source_filename: "Live Microphone",
+      selected_language_label: state.liveLanguage,
+      transcript_text: state.liveText,
+      segments: [...state.liveSegments],
+    };
+    if (!clip.transcript_text.trim()) return;
+    clip.name = await promptModal("Save Live Transcript", "Project name", "Live transcript");
+    if (!clip.name) return;
+    try {
+      const project = await api("/api/projects", jsonPost(clip));
+      showToast("Saved project: " + project.name);
+    } catch (error) {
+      showToast(error.message, { isError: true });
+    }
   }
 
   async function init() {

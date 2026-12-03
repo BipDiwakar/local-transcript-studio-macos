@@ -1025,7 +1025,21 @@
       openBtn.textContent = "Open";
       openBtn.addEventListener("click", () => openSavedProject(proj.file));
 
-      actions.append(openBtn);
+      const action = (label, className, handler) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-sm " + className;
+        button.textContent = label;
+        button.addEventListener("click", async () => {
+          try {
+            await handler(proj);
+          } catch (error) {
+            showToast(error.message, { isError: true });
+          }
+        });
+        return button;
+      };
+      actions.append(openBtn, action("Rename", "btn-secondary", renameProject), action("Delete", "btn-danger", deleteProject));
       row.append(info, actions);
       list.appendChild(row);
     }
@@ -1039,7 +1053,8 @@
     try {
       const project = await api("/api/projects/" + encodeURIComponent(projectFile));
       if (state.stage === "processing") return;
-      if (state.session.transcript_text.trim() && state.session.current_project_file !== projectFile &&
+      if (state.session.transcript_text.trim() && (state.session.current_project_file !== projectFile || state.session.transcript_text !== project.transcript_text ||
+          state.session.notes_text !== project.notes_text) &&
         !await confirmModal("Open saved project?", "Opening this project replaces the current draft.", "Open Project")) return;
       state.media = null;
       state.lastRunInfo = "";
@@ -1067,6 +1082,39 @@
 
   function wireLibrary() {
     $("library-search-input").addEventListener("input", renderProjects);
+    $("library-save-current-btn").addEventListener("click", saveCurrentAsProject);
+  }
+
+  async function renameProject(project) {
+    const name = await promptModal("Rename Project", "New project name", project.name, "Rename");
+    if (!name || name === project.name) return;
+    const updated = await api("/api/projects/" + encodeURIComponent(project.file), {
+      ...jsonPost({ name }),
+      method: "PATCH",
+    });
+    if (state.session.current_project_file === project.file) {
+      state.session.current_project_file = updated.file;
+      state.session.project_name = updated.name;
+      updateStageMeta();
+      editorChanged();
+      updateResumeLink();
+    }
+    await loadProjects();
+    showToast("Renamed to " + updated.name);
+  }
+
+  async function deleteProject(project) {
+    if (!await confirmModal("Delete saved project?", "This removes the saved copy of " + project.name + ".")) return;
+    await api("/api/projects/" + encodeURIComponent(project.file), { method: "DELETE" });
+    if (state.session.current_project_file === project.file) {
+      state.session.current_project_file = "";
+      state.session.project_name = "";
+      updateStageMeta();
+      editorChanged();
+      updateResumeLink();
+    }
+    await loadProjects();
+    showToast("Deleted " + project.name);
   }
 
   async function init() {

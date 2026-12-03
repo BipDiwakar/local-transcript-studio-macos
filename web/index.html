@@ -398,6 +398,7 @@
               <p class="muted">Reopen, rename, or organize saved transcripts.</p>
             </div>
             <div class="page-header-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="open-projects-folder-btn">Open Folder</button>
               <button type="button" class="btn btn-primary btn-sm" id="library-save-current-btn">Save Current Draft</button>
             </div>
           </header>
@@ -487,6 +488,13 @@
             <div class="metric-card"><span>App Runtime</span><strong id="st-runtime">—</strong></div>
             <div class="metric-card"><span>Whisper Models</span><strong id="st-models">—</strong></div>
             <div class="metric-card"><span>Total HF Cache</span><strong id="st-hf-total">—</strong></div>
+          </div>
+
+          <div class="storage-folder-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="st-open-exports">Open Exports Folder</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="st-open-appdata">Open App Data</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="st-open-models">Open Model Cache</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="st-clear-temp">Clear Temp &amp; Unload Model</button>
           </div>
           </section>
           </div>

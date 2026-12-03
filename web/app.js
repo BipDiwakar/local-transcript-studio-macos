@@ -1311,12 +1311,48 @@
     }
   }
 
+  function wireFolderActions() {
+    for (const [id, target] of [
+      ["open-projects-folder-btn", "projects"], ["st-open-exports", "exports"],
+      ["st-open-appdata", "app_data"], ["st-open-models", "models"],
+    ]) {
+      $(id).addEventListener("click", async () => {
+        try {
+          await api("/api/open-folder", jsonPost({ target }));
+        } catch (error) {
+          showToast(error.message, { isError: true });
+        }
+      });
+    }
+    $("st-clear-temp").addEventListener("click", async () => {
+      if (!await confirmModal(
+        "Clear temporary files?", "Uploaded media and audio previews will be cleared. Saved projects and exports will stay.",
+        "Clear Temporary Files"
+      )) return;
+      const button = $("st-clear-temp");
+      button.disabled = true;
+      try {
+        await api("/api/storage/clear-temp", { method: "POST" });
+        state.media = null;
+        renderFile();
+        showStage(state.stage);
+        await loadStorage();
+        showToast("Temporary files cleared");
+      } catch (error) {
+        showToast(error.message, { isError: true });
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
   async function init() {
     wireSidebar();
     wireLive();
     wireLibrary();
     wireVocabulary();
     wirePreferences();
+    wireFolderActions();
     wireUpload();
     showStage("intake");
     wireSettings();

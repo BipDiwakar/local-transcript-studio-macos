@@ -60,15 +60,20 @@
     body: JSON.stringify(body),
   });
 
+  let collapseSidebar;
+
   function wireSidebar() {
     const setCollapsed = (closed, moveFocus = true) => {
       $("app-shell").classList.toggle("sidebar-collapsed", closed);
       $("expand-sidebar-btn").hidden = !closed;
+      $("expand-sidebar-btn").setAttribute("aria-expanded", !closed);
+      $("collapse-sidebar-btn").setAttribute("aria-expanded", !closed);
       if (moveFocus) $(closed ? "expand-sidebar-btn" : "collapse-sidebar-btn").focus();
     };
     document.querySelectorAll(".nav-item").forEach((button) => {
       button.addEventListener("click", () => switchPage(button.dataset.page));
     });
+    collapseSidebar = () => setCollapsed(true, false);
     $("collapse-sidebar-btn").addEventListener("click", () => setCollapsed(true));
     $("expand-sidebar-btn").addEventListener("click", () => setCollapsed(false));
     if (matchMedia("(max-width: 680px)").matches) setCollapsed(true, false);
@@ -783,8 +788,7 @@
     if (page === "vocab") renderVocabulary();
     if (page === "settings") loadStorage();
     if (matchMedia("(max-width: 680px)").matches) {
-      $("app-shell").classList.add("sidebar-collapsed");
-      $("expand-sidebar-btn").hidden = false;
+      collapseSidebar();
       document.querySelector("#page-" + page + " h1")?.focus();
     }
   }

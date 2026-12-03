@@ -1509,6 +1509,141 @@ dialog::backdrop {
   .dropzone { padding: 22px 14px; }
 }
 
+/* Library and settings share the same page edges and one vertical scroll area. */
+.secondary-wrap {
+  max-inline-size: 1160px;
+  padding: 28px 32px 32px;
+  gap: 20px;
+}
+
+.secondary-wrap > * {
+  flex-shrink: 0;
+  min-inline-size: 0;
+}
+
+.secondary-wrap .page-header {
+  align-items: flex-end;
+  border-block-end: 1px solid var(--border);
+  padding-block-end: 16px;
+}
+
+.secondary-wrap .page-header-actions,
+.secondary-wrap .vocab-actions {
+  flex-wrap: wrap;
+}
+
+.secondary-wrap .projects-list {
+  overflow: visible;
+}
+
+.secondary-wrap .project-row,
+.secondary-wrap .model-row {
+  flex-wrap: wrap;
+}
+
+.secondary-wrap .project-title-line,
+.secondary-wrap .model-meta,
+.secondary-wrap .vocab-item-btn {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.secondary-wrap .vocab-grid {
+  flex: 1 0 auto;
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr);
+  min-block-size: 390px;
+}
+
+.secondary-wrap .vocab-editor-card .field:has(textarea),
+.secondary-wrap .vocab-editor-card textarea {
+  flex: 1;
+  min-block-size: 0;
+}
+
+.secondary-wrap .vocab-editor-card textarea {
+  min-block-size: 10rem;
+}
+
+.secondary-wrap .vocab-profiles-list {
+  max-block-size: none;
+  overflow: visible;
+}
+
+.settings-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.storage-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.storage-summary h2 {
+  margin: 0;
+}
+
+.storage-summary .metrics-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.storage-summary .metric-card {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--surface-elevated);
+}
+
+.settings-actions,
+.storage-summary .storage-folder-actions {
+  margin-block-start: auto;
+}
+
+.secondary-wrap .card,
+.secondary-wrap .project-row {
+  border-radius: 8px;
+}
+
+@media (max-width: 980px) {
+  .secondary-wrap {
+    padding-inline: 20px;
+  }
+  .settings-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .secondary-wrap {
+    padding-inline: 16px;
+  }
+  .secondary-wrap .vocab-grid,
+  .secondary-wrap .form-row-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .secondary-wrap .project-actions,
+  .secondary-wrap .vocab-actions {
+    flex-wrap: wrap;
+  }
+}
+
+.page-wrap > * { min-inline-size: 0; }
+.page-header-actions, .live-header-actions { flex-wrap: wrap; }
+.live-canvas { min-block-size: 250px; overflow-wrap: anywhere; }
+.project-actions { max-inline-size: 100%; }
+.settings-overview > * { min-inline-size: 0; }
+.library-search input { inline-size: 100%; }
+.secondary-wrap .vocab-list-card { min-inline-size: 0; }
+
+@media (max-width: 820px) {
+  .live-controls .form-row-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 400px) {
+  .page-wrap { padding-inline: 16px; }
+  .live-controls .form-row-4 { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app-shell *, .app-shell *::before, .app-shell *::after {
     transition-duration: 0s;

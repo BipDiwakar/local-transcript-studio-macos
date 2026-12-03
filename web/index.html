@@ -479,6 +479,21 @@
               <button type="submit" class="btn btn-primary">Save Defaults</button>
             </div>
           </form>
+
+          <section class="card storage-summary" aria-labelledby="storage-heading">
+          <h2 id="storage-heading">Storage</h2>
+          <div class="metrics-grid" id="storage-metrics">
+            <div class="metric-card"><span>Projects &amp; Settings</span><strong id="st-user-data">—</strong></div>
+            <div class="metric-card"><span>App Runtime</span><strong id="st-runtime">—</strong></div>
+            <div class="metric-card"><span>Whisper Models</span><strong id="st-models">—</strong></div>
+            <div class="metric-card"><span>Total HF Cache</span><strong id="st-hf-total">—</strong></div>
+          </div>
+          </section>
+          </div>
+
+          <div class="card models-card">
+            <h2>Downloaded Speech Models</h2>
+            <div id="models-list" class="models-list"></div>
           </div>
         </div>
       </section>

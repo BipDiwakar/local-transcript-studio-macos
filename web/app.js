@@ -781,6 +781,7 @@
     }
     if (page === "library") loadProjects();
     if (page === "vocab") renderVocabulary();
+    if (page === "settings") loadStorage();
     if (matchMedia("(max-width: 680px)").matches) {
       $("app-shell").classList.add("sidebar-collapsed");
       $("expand-sidebar-btn").hidden = false;
@@ -1241,6 +1242,73 @@
         if (button) button.disabled = false;
       }
     });
+  }
+
+  async function loadStorage() {
+    const list = $("models-list");
+    list.textContent = "Reading local storage…";
+    try {
+      const data = await api("/api/storage");
+      $("st-user-data").textContent = data.metrics.user_data_human;
+      $("st-runtime").textContent = data.metrics.runtime_human;
+      $("st-models").textContent = data.metrics.models_human;
+      $("st-hf-total").textContent = data.metrics.hf_total_human;
+
+      const models = data.models || [];
+      if (!models.length) {
+        list.innerHTML = `<div class="empty-state">No Whisper models cached yet. Balanced (small) downloads automatically on first transcription.</div>`;
+        return;
+      }
+      list.innerHTML = "";
+      for (const m of models) {
+        const row = document.createElement("div");
+        row.className = "model-row";
+        const meta = document.createElement("div");
+        meta.className = "model-meta";
+        const statusText = m.complete ? "Complete" : "Incomplete / Stub";
+        meta.innerHTML = `<strong></strong><span></span>`;
+        meta.querySelector("strong").textContent = `${m.label} (${m.model})`;
+        meta.querySelector("span").textContent = `${m.engine} · ${m.size_human} · ${statusText}`;
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-danger btn-sm";
+        delBtn.textContent = "Remove";
+        delBtn.addEventListener("click", async () => {
+          const ok = await confirmModal(
+            "Remove Cached Model?",
+            `Remove ${m.model} (${m.size_human}) from local Hugging Face cache? It will only re-download if selected later.`,
+            "Remove Model"
+          );
+          if (!ok) return;
+          delBtn.disabled = true;
+          try {
+            await api("/api/storage/model/" + encodeURIComponent(m.id), { method: "DELETE" });
+            showToast("Removed " + m.model);
+            await Promise.all([loadStorage(), refreshModelStatus()]);
+          } catch (error) {
+            delBtn.disabled = false;
+            showToast(error.message, { isError: true });
+          }
+        });
+        row.append(meta, delBtn);
+        list.appendChild(row);
+      }
+    } catch (err) {
+      list.textContent = "Storage could not be loaded.";
+      showToast(err.message, { isError: true });
+    }
+  }
+
+  async function refreshModelStatus() {
+    try {
+      const data = await api("/api/bootstrap");
+      state.bootstrap.presets = data.presets;
+      state.bootstrap.live_models = data.live_models;
+      updatePresetHint();
+    } catch {
+      // The next visit can refresh the model status again.
+    }
   }
 
   async function init() {

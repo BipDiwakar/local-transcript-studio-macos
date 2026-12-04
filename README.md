@@ -2,9 +2,23 @@
 
 Local Transcript Studio is a Mac app for turning recordings into editable transcripts without uploading them to a service. Whisper models are downloaded on first use; transcription runs locally after that.
 
-The early release has a browser-based Studio for file transcription, editing, exports, and Live captions. It also includes a project library, vocabulary profiles, and storage settings. The macOS installer is not included yet.
+Studio runs as a Mac window or in a browser on the same machine. It handles file transcription, editing, exports, and Live captions, with a project library, vocabulary profiles, and storage settings. Build the Mac app from source; this branch does not ship a downloadable installer.
 
-## Run locally
+## Build the Mac app
+
+Install Python 3.12, FFmpeg (including ffprobe), and the Xcode Command Line Tools. From this checkout:
+
+```sh
+zsh scripts/setup_runtime.command
+zsh scripts/build_macos_app.command
+open "dist/Local Transcript Studio.app"
+```
+
+The setup script installs dependencies into an app runtime outside the bundle. Opening the app does not install dependencies or download a speech model until transcription needs one. The build is signed locally, writes only to the output folder, and refuses to replace an existing bundle. Pass a different output folder to the build script to keep multiple builds.
+
+You can also use `zsh launch_desktop_app.command` directly from the checkout. Add `--browser` to open Studio in the default browser, or `--browser --no-open` to print the local URL without opening a window. If a Finder launch fails, check `~/Library/Logs/Local Transcript Studio/desktop.log`.
+
+## Run the local server directly
 
 Use Python 3.12 and make sure FFmpeg and ffprobe are on your path. On a Mac with Homebrew, `brew install ffmpeg` installs both.
 
@@ -45,3 +59,9 @@ python -m pytest -q
 ```
 
 The backend tests use generated inputs, temporary directories, and a simulated microphone. They don't need your recordings or downloaded speech models.
+
+With the project's Python environment active, verify a built bundle without opening a window or accessing the microphone:
+
+```sh
+python scripts/smoke_macos.py "dist/Local Transcript Studio.app"
+```

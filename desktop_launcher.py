@@ -6,6 +6,7 @@ import socket
 import sys
 import threading
 import time
+import webbrowser
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -58,14 +59,32 @@ def run_window(url: str) -> None:
     webview.start(debug=False)
 
 
+def run_browser(url: str, worker: threading.Thread, *, open_browser: bool) -> None:
+    print(f"{APP_TITLE} running at {url}", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        while worker.is_alive():
+            time.sleep(0.25)
+    except KeyboardInterrupt:
+        pass
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Launch Local Transcript Studio")
     parser.add_argument("--port", type=int, default=0, help="Local port (0 selects one automatically)")
+    parser.add_argument("--browser", action="store_true", help="Run Studio in your default browser")
+    parser.add_argument("--no-open", action="store_true", help="Print the URL without opening the browser")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
-    with serve_studio(args.port) as (url, _worker):
-        run_window(url)
+    if args.no_open and not args.browser:
+        parser.error("--no-open requires --browser")
+    with serve_studio(args.port) as (url, worker):
+        if args.browser:
+            run_browser(url, worker, open_browser=not args.no_open)
+        else:
+            run_window(url)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Local Transcript Studio</string>
+  <key>CFBundleDisplayName</key>
+  <string>Local Transcript Studio</string>
+  <key>CFBundleIdentifier</key>
+  <string>local.transcript.studio</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleExecutable</key>
+  <string>LocalTranscriptStudio</string>
+  <key>CFBundleVersion</key>
+  <string>2.0.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>2.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Local Transcript Studio uses your microphone for offline live captions.</string>
+</dict>
+</plist>

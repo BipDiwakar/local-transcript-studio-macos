@@ -1,0 +1,19 @@
+# Release verification
+
+Use a fresh checkout and generated samples. Keep review artifacts in an ignored directory; use an empty test home for tests that may create projects, settings, or exports.
+
+## Automated checks
+
+- Run the Python suite and check browser JavaScript syntax with `node --check web/app.js`.
+- Build the bundle into a new output directory. Confirm a repeat build into that directory refuses to overwrite it.
+- Run `scripts/smoke_macos.py`. It checks the signature, bundled assets, loopback startup, and shutdown with a separate home folder.
+- Run the [local benchmark](benchmarks.md) with a cached model for English and Portuguese. Verify the report names the actual engine and shows audio duration, time, and memory. Check with an empty model cache that no model downloads unless allowed.
+
+## Manual checks
+
+- Open the built bundle from Finder and verify the icon, window, and a short file transcription. Repeat offline with the same cached model.
+- Check microphone permission and a short Live session on a Mac. Pause, resume, stop, and open the result in the editor. Verify Stop releases the microphone.
+- Edit and save a draft as a project. Reopen it and check each export format. Test temporary cleanup and confirm the project, originals, and exports remain.
+- In a narrow window, check upload, editor and export, Projects, Vocabulary, and Settings for clipped buttons or controls.
+
+Keep the distinction in your release notes: a passing headless build check does not verify a real microphone, Mac permission prompts, or visual behavior in the native window.

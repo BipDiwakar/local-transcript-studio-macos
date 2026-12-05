@@ -53,6 +53,8 @@ On macOS, open **Live Mic** and select an audio input, language, and model. Sele
 
 Live requires microphone access for the process launching FFmpeg. File transcription and Live take turns using the speech model. This version does not translate Live speech or save the microphone audio.
 
+See the [Live Mic guide](docs/live-mic.md) for permissions and saving captions.
+
 ## Run the tests
 
 ```sh

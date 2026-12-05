@@ -31,6 +31,8 @@ python -m uvicorn transcribe_local.server:app --host 127.0.0.1 --port 8765
 
 Open `http://127.0.0.1:8765/` to use Studio. Choose or drop a recording, choose the spoken language and quality preset, then select **Transcribe File**. When the job finishes, edit the transcript, review its timestamps, or open **Export**. A draft can be reopened from the intake screen, and **Tools > Save to Projects** makes a named copy.
 
+The [file workflow guide](docs/file-workflow.md) explains project copies, templates, and subtitle behavior.
+
 Open `http://127.0.0.1:8765/docs` to try the underlying API endpoints:
 
 1. Upload audio or video with `POST /api/media/upload`. Its response contains a media ID and a preview URL.

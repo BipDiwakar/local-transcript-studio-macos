@@ -7,13 +7,35 @@ import resource
 import sys
 import tempfile
 import time
+import unicodedata
 import wave
 from pathlib import Path
 
 from transcribe_local.config import ENGINES, LANGUAGES, QUALITY_PRESETS
 
 
-def benchmark(recording: Path, *, preset: str, language: str, engine: str) -> dict:
+def words(text: str) -> list[str]:
+    text = unicodedata.normalize("NFC", text.casefold())
+    return "".join(char if char.isalnum() or unicodedata.category(char).startswith("M") else " "
+                   for char in text).split()
+
+
+def word_error_rate(reference: str, hypothesis: str) -> float | None:
+    expected, actual = words(reference), words(hypothesis)
+    if not expected:
+        return None
+    row = list(range(len(actual) + 1))
+    for i, word in enumerate(expected, 1):
+        previous = row[0]
+        row[0] = i
+        for j, candidate in enumerate(actual, 1):
+            old = row[j]
+            row[j] = min(row[j - 1] + 1, old + 1, previous + (word != candidate))
+            previous = old
+    return row[-1] / len(expected)
+
+
+def benchmark(recording: Path, *, preset: str, language: str, engine: str, reference: str | None = None) -> dict:
     from transcribe_local.media import extract_audio
     from transcribe_local.transcription import is_mlx_available, transcribe_audio
 
@@ -38,7 +60,7 @@ def benchmark(recording: Path, *, preset: str, language: str, engine: str) -> di
         elapsed = time.perf_counter() - started
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     rss_mib = rss / (1024 ** 2 if sys.platform == "darwin" else 1024)
-    return {
+    report = {
         "model": config["model"],
         "preset": preset,
         "engine": result.engine_used,
@@ -49,6 +71,10 @@ def benchmark(recording: Path, *, preset: str, language: str, engine: str) -> di
         "peak_process_rss_mib": round(rss_mib, 1),
         "segments": result.segment_count,
     }
+    if reference is not None:
+        error = word_error_rate(reference, result.text)
+        report["word_error_rate"] = round(error, 4) if error is not None else None
+    return report
 
 
 def main() -> None:
@@ -58,13 +84,16 @@ def main() -> None:
     parser.add_argument("--language", choices=LANGUAGES, default="English")
     parser.add_argument("--engine", choices=ENGINES, default="faster-whisper")
     parser.add_argument("--allow-model-download", action="store_true")
+    parser.add_argument("--reference", type=Path, help="Optional UTF-8 reference transcript")
     args = parser.parse_args()
     if not args.recording.is_file():
         parser.error("Choose an existing recording.")
     if not args.allow_model_download:
         os.environ["HF_HUB_OFFLINE"] = "1"
     try:
-        result = benchmark(args.recording, preset=args.preset, language=args.language, engine=args.engine)
+        reference = args.reference.read_text(encoding="utf-8") if args.reference else None
+        result = benchmark(args.recording, preset=args.preset, language=args.language, engine=args.engine,
+                           reference=reference)
     except Exception as exc:
         parser.exit(1, f"Benchmark failed: {exc}\nUse a cached model, or opt in with --allow-model-download.\n")
     print(json.dumps(result, indent=2))

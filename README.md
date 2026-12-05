@@ -18,6 +18,8 @@ The setup script installs dependencies into an app runtime outside the bundle. O
 
 You can also use `zsh launch_desktop_app.command` directly from the checkout. Add `--browser` to open Studio in the default browser, or `--browser --no-open` to print the local URL without opening a window. If a Finder launch fails, check `~/Library/Logs/Local Transcript Studio/desktop.log`.
 
+For startup, microphone, and export problems, see [Troubleshooting](docs/troubleshooting.md).
+
 ## Run the local server directly
 
 Use Python 3.12 and make sure FFmpeg and ffprobe are on your path. On a Mac with Homebrew, `brew install ffmpeg` installs both.

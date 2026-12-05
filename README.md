@@ -67,3 +67,4 @@ python scripts/smoke_macos.py "dist/Local Transcript Studio.app"
 ```
 
 See [Benchmarking Studio](docs/benchmarks.md) to compare models on generated or local recordings.
+See [Choosing a speech model](docs/models.md) for the differences between presets and engines.

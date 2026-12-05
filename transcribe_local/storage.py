@@ -282,14 +282,21 @@ def _has_complete_weights(repo_dir: Path, engine: str) -> bool:
     snapshots = repo_dir / "snapshots"
     if not snapshots.exists():
         return False
-    target_names = ("model.bin",) if engine == "faster-whisper" else ("weights.npz", "model.safetensors", "weights.safetensors")
+    if engine == "faster-whisper":
+        required, target_names = ("config.json", "tokenizer.json"), ("model.bin",)
+    else:
+        required, target_names = ("config.json",), ("weights.npz", "model.safetensors", "weights.safetensors")
     for snap in snapshots.iterdir():
         if not snap.is_dir():
             continue
-        for fname in target_names:
-            candidate = snap / fname
-            if candidate.exists() and candidate.stat().st_size > 1024 * 1024:
+        try:
+            if all((snap / name).stat().st_size > 0 for name in required) and any(
+                (snap / name).is_file() and (snap / name).stat().st_size > 1024 * 1024
+                for name in target_names
+            ):
                 return True
+        except OSError:
+            continue
     return False
 
 

@@ -58,6 +58,9 @@ def test_model_inventory_reports_complete_weights(tmp_path: Path, monkeypatch):
 
     with weights.open("r+b") as handle:
         handle.truncate(2 * 1024 * 1024)
+    assert not storage.model_cache_entries(force_refresh=True)[0]["complete"]
+    (snapshot / "config.json").write_text("{}")
+    (snapshot / "tokenizer.json").write_text("{}")
 
     models = storage.model_cache_entries(force_refresh=True)
     assert models[0]["model"] == "small"

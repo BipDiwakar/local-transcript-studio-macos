@@ -41,6 +41,8 @@ Open `http://127.0.0.1:8765/docs` to try the underlying API endpoints:
 
 Run the API on loopback only. Uploaded media and job results are temporary and belong to the running server session. Model downloads are cached on your Mac.
 
+See [Local data and storage](docs/local-data.md) before clearing models, drafts, or temporary files.
+
 ## Workspace and exports
 
 Open **Projects** to find, reopen, or rename a saved transcript. Drafts are stored separately, so clearing a draft does not delete saved projects. **Vocabulary** saves reusable terms you can apply to a transcription. **Settings** manages defaults, cached speech models, and temporary uploads. Projects, preferences, and vocabulary are stored in the app's local Application Support folder.

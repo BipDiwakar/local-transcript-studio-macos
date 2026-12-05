@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import platform
 import resource
 import sys
 import tempfile
@@ -10,6 +11,7 @@ import time
 import unicodedata
 import wave
 from pathlib import Path
+from importlib.metadata import PackageNotFoundError, version
 
 from transcribe_local.config import ENGINES, LANGUAGES, QUALITY_PRESETS
 
@@ -33,6 +35,21 @@ def word_error_rate(reference: str, hypothesis: str) -> float | None:
             row[j] = min(row[j - 1] + 1, old + 1, previous + (word != candidate))
             previous = old
     return row[-1] / len(expected)
+
+
+def describe_environment() -> dict:
+    packages = {}
+    for package in ("faster-whisper", "ctranslate2", "mlx-whisper", "huggingface-hub"):
+        try:
+            packages[package] = version(package)
+        except PackageNotFoundError:
+            continue
+    return {
+        "system": platform.system(),
+        "architecture": platform.machine(),
+        "python": platform.python_version(),
+        "packages": packages,
+    }
 
 
 def benchmark(recording: Path, *, preset: str, language: str, engine: str, reference: str | None = None) -> dict:
@@ -70,6 +87,9 @@ def benchmark(recording: Path, *, preset: str, language: str, engine: str, refer
         "real_time_factor": round(elapsed / duration, 3),
         "peak_process_rss_mib": round(rss_mib, 1),
         "segments": result.segment_count,
+        "beam_size": config["beam"],
+        "language": language,
+        "normalization": config["normalize"],
     }
     if reference is not None:
         error = word_error_rate(reference, result.text)
@@ -96,6 +116,8 @@ def main() -> None:
                            reference=reference)
     except Exception as exc:
         parser.exit(1, f"Benchmark failed: {exc}\nUse a cached model, or opt in with --allow-model-download.\n")
+    result["model_download_allowed"] = args.allow_model_download
+    result["environment"] = describe_environment()
     print(json.dumps(result, indent=2))
 
 

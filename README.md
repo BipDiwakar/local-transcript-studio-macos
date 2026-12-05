@@ -65,3 +65,5 @@ With the project's Python environment active, verify a built bundle without open
 ```sh
 python scripts/smoke_macos.py "dist/Local Transcript Studio.app"
 ```
+
+See [Benchmarking Studio](docs/benchmarks.md) to compare models on generated or local recordings.

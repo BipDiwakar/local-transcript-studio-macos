@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import threading
+import subprocess
+import sys
 import wave
 from pathlib import Path
 
@@ -8,6 +10,14 @@ import pytest
 import numpy as np
 
 from transcribe_local import transcription
+
+
+def test_importing_server_does_not_load_the_cpu_decoder():
+    subprocess.run(
+        [sys.executable, "-B", "-c",
+         "import sys; import transcribe_local.server; assert 'faster_whisper' not in sys.modules"],
+        check=True,
+    )
 
 from transcribe_local.transcription import (
     CancelledTranscriptionError,

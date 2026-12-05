@@ -11,13 +11,15 @@ import wave
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
-from faster_whisper import BatchedInferencePipeline, WhisperModel
 
 from .config import MLX_MODEL_REPOS
 from .formatting import assemble_paragraphs
+
+if TYPE_CHECKING:
+    from faster_whisper import BatchedInferencePipeline, WhisperModel
 
 
 ProgressCallback = Callable[[float, str], None]
@@ -121,6 +123,8 @@ def get_model(model_name: str) -> WhisperModel:
         gc.collect()
 
         threads = optimal_cpu_threads()
+        from faster_whisper import WhisperModel
+
         model = WhisperModel(
             model_name,
             device="cpu",
@@ -220,7 +224,11 @@ def transcribe_audio(
         progress_callback(0.08, f"Loading {model_name} ({engine_label}). First download may take a moment.")
 
     model = get_model(model_name) if chosen_engine == "faster-whisper" else None
-    batched = BatchedInferencePipeline(model=model) if model is not None else None
+    batched = None
+    if model is not None:
+        from faster_whisper import BatchedInferencePipeline
+
+        batched = BatchedInferencePipeline(model=model)
     if progress_callback:
         progress_callback(0.18, "Transcribing with Apple Silicon GPU" if model is None else "Analyzing speech segments")
 

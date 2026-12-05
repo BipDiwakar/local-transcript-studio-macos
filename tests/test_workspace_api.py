@@ -179,15 +179,17 @@ def test_storage_reports_runtime_separately_and_lists_cached_models(client, tmp_
     app_support = tmp_path / "app"
     runtime = app_support / "runtime"
     runtime.mkdir(parents=True)
+    extra_runtime = app_support / "runtime-py312-arm64-example"
+    extra_runtime.mkdir()
     (app_support / "draft.json").write_bytes(b"x" * 100)
     (runtime / "runtime-data").write_bytes(b"x" * 200)
+    (extra_runtime / "dependency").write_bytes(b"y" * 300)
     monkeypatch.setattr(server, "APP_SUPPORT_DIR", app_support)
-    monkeypatch.setattr(server, "RUNTIME_DIR", runtime)
     monkeypatch.setattr(server, "huggingface_cache_dir", lambda: tmp_path / "model-cache")
     monkeypatch.setattr(server, "model_cache_entries", lambda: [{"id": "test-model", "size": 20}])
     data = client.get("/api/storage").json()
     assert data["metrics"]["user_data_human"] == server.human_size(100)
-    assert data["metrics"]["runtime_human"] == server.human_size(200)
+    assert data["metrics"]["runtime_human"] == server.human_size(500)
     assert data["models"] == [{"id": "test-model", "size": 20, "size_human": server.human_size(20)}]
 
 

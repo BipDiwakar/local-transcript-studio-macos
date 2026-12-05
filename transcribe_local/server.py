@@ -36,7 +36,6 @@ from .media import (
 )
 from .storage import (
     APP_SUPPORT_DIR,
-    RUNTIME_DIR,
     clear_session,
     delete_project,
     delete_vocab_profile,
@@ -52,6 +51,7 @@ from .storage import (
     load_vocab_profiles,
     model_cache_entries,
     remove_cached_model,
+    runtime_size,
     rename_project,
     save_project,
     save_session,
@@ -373,7 +373,7 @@ def open_folder(payload: OpenFolderPayload) -> dict[str, str]:
 
 @app.get("/api/storage")
 def api_storage() -> dict[str, Any]:
-    runtime_bytes = directory_size(RUNTIME_DIR)
+    runtime_bytes = runtime_size(APP_SUPPORT_DIR)
     user_data_bytes = max(directory_size(APP_SUPPORT_DIR) - runtime_bytes, 0)
     entries = model_cache_entries()
     model_bytes = sum(int(entry["size"]) for entry in entries)

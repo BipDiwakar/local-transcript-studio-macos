@@ -18,7 +18,6 @@ SESSION_PATH = APP_SUPPORT_DIR / "session.json"
 VOCAB_PATH = APP_SUPPORT_DIR / "vocabulary_profiles.json"
 SETTINGS_PATH = APP_SUPPORT_DIR / "settings.json"
 PROJECTS_DIR = APP_SUPPORT_DIR / "projects"
-RUNTIME_DIR = APP_SUPPORT_DIR / "runtime"
 EXPORT_DIR = Path.home() / "Downloads" / "Local Transcript Studio Exports"
 
 DEFAULT_SETTINGS: dict[str, str] = {
@@ -95,6 +94,17 @@ def directory_size(path: Path) -> int:
         except OSError:
             continue
     return total
+
+
+def runtime_size(support_dir: Path) -> int:
+    if not support_dir.is_dir():
+        return 0
+    return sum(
+        directory_size(folder)
+        for folder in support_dir.iterdir()
+        if (folder.name == "runtime" or folder.name.startswith("runtime-py312-"))
+        and not folder.is_symlink() and folder.is_dir()
+    )
 
 
 def load_session() -> dict[str, Any]:

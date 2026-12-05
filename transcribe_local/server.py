@@ -45,7 +45,6 @@ from .storage import (
     export_path,
     huggingface_cache_dir,
     invalidate_model_cache_scan,
-    is_model_cached,
     list_projects,
     load_project,
     load_session,
@@ -422,7 +421,11 @@ def api_clear_temp() -> dict[str, str]:
     return {"status": "cleared"}
 
 
-def _preset_payload() -> list[dict[str, Any]]:
+def _cache_flags(model: str, available: set[tuple[str, str]]) -> dict[str, bool]:
+    return {engine: (model, engine) in available for engine in ENGINES}
+
+
+def _preset_payload(available: set[tuple[str, str]]) -> list[dict[str, Any]]:
     items = []
     for label, cfg in QUALITY_PRESETS.items():
         model_name = str(cfg["model"])
@@ -435,10 +438,7 @@ def _preset_payload() -> list[dict[str, Any]]:
                 "size": str(cfg["size"]),
                 "ram_warning": bool(cfg.get("ram_warning", False)),
                 "description": str(cfg.get("description", "")),
-                "cached": {
-                    "faster-whisper": is_model_cached(model_name, "faster-whisper"),
-                    "mlx-whisper": is_model_cached(model_name, "mlx-whisper"),
-                },
+                "cached": _cache_flags(model_name, available),
             }
         )
     return items
@@ -454,11 +454,12 @@ def bootstrap() -> dict[str, Any]:
     settings = load_settings()
     session = load_session()
     mlx_ready = is_mlx_available()
+    available = {(item["model"], item["engine"]) for item in model_cache_entries() if item["complete"]}
     return {
         "session": session,
         "settings": settings,
         "languages": list(LANGUAGES.keys()),
-        "presets": _preset_payload(),
+        "presets": _preset_payload(available),
         "engines": [
             {
                 "id": eng_id,
@@ -471,10 +472,7 @@ def bootstrap() -> dict[str, Any]:
             {
                 "id": model_id,
                 "label": label,
-                "cached": {
-                    "faster-whisper": is_model_cached(model_id, "faster-whisper"),
-                    "mlx-whisper": is_model_cached(model_id, "mlx-whisper"),
-                },
+                "cached": _cache_flags(model_id, available),
             }
             for model_id, label in LIVE_MODELS.items()
         ],

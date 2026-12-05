@@ -39,7 +39,16 @@ def test_bootstrap_reports_defaults_and_local_model_status(monkeypatch):
     monkeypatch.setattr(server, "load_settings", lambda: {"language_label": "English"})
     monkeypatch.setattr(server, "load_vocab_profiles", lambda: {})
     monkeypatch.setattr(server, "is_mlx_available", lambda: False)
-    monkeypatch.setattr(server, "is_model_cached", lambda model, engine: model == "small" and engine == "faster-whisper")
+    scans = []
+
+    def scan():
+        scans.append(1)
+        return [
+            {"model": "small", "engine": "faster-whisper", "complete": True},
+            {"model": "small", "engine": "mlx-whisper", "complete": False},
+        ]
+
+    monkeypatch.setattr(server, "model_cache_entries", scan)
     with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/api/bootstrap")
     assert response.status_code == 200
@@ -48,6 +57,9 @@ def test_bootstrap_reports_defaults_and_local_model_status(monkeypatch):
     assert data["settings"]["language_label"] == "English"
     balanced = next(preset for preset in data["presets"] if preset["label"] == "Balanced")
     assert balanced["cached"] == {"faster-whisper": True, "mlx-whisper": False}
+    small = next(model for model in data["live_models"] if model["id"] == "small")
+    assert small["cached"] == balanced["cached"]
+    assert scans == [1]
     assert any(engine["available"] for engine in data["engines"])
 
 

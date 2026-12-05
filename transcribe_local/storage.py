@@ -73,7 +73,9 @@ def export_path(filename: str, extension: str) -> Path:
 
 
 def huggingface_cache_dir() -> Path:
-    return Path.home() / ".cache" / "huggingface" / "hub"
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    return Path(HF_HUB_CACHE)
 
 
 def directory_size(path: Path) -> int:

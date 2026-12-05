@@ -3,6 +3,14 @@ from pathlib import Path
 from transcribe_local import storage
 
 
+def test_model_inventory_uses_the_same_cache_as_the_inference_library(tmp_path, monkeypatch):
+    from huggingface_hub import constants
+
+    custom = tmp_path / "custom-cache"
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(custom))
+    assert storage.huggingface_cache_dir() == custom
+
+
 def test_workspace_preferences(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(storage, "SESSION_PATH", tmp_path / "session.json")
     monkeypatch.setattr(storage, "SETTINGS_PATH", tmp_path / "settings.json")

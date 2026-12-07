@@ -329,13 +329,7 @@
       selected_language_label: result.selected_language_label, key_terms: $("tx-key-terms").value,
     };
     state.lastRunInfo = (result.detected_language || $("tx-language").value) + " · " + result.elapsed_sec + "s";
-    $("warning-banner").textContent = (result.warnings || []).join(" ");
-    $("warning-banner").hidden = !result.warnings?.length;
-    setTranscriptState(result.text, result.segments);
-    selectView("editor");
-    showExport(false);
-    $("export-status").hidden = true;
-    showStage("workspace");
+    showNewTranscript(result.text, result.segments, result.warnings);
     $("transcript-editor").focus();
     showToast("Transcription complete");
   }
@@ -384,6 +378,20 @@
     renderTimestamps();
     updateStageMeta();
     if (save) editorChanged();
+  }
+
+  function showNewTranscript(text, segments, warnings = []) {
+    $("warning-banner").textContent = warnings.join(" ");
+    $("warning-banner").hidden = !warnings.length;
+    $("find-bar").hidden = true;
+    $("find-input").value = "";
+    $("replace-input").value = "";
+    $("find-count").textContent = "0 matches";
+    $("export-status").hidden = true;
+    showExport(false);
+    setTranscriptState(text, segments);
+    selectView("editor");
+    showStage("workspace");
   }
 
   function wireEditor() {
@@ -936,11 +944,10 @@
       transcript_text: state.liveText,
       segments: [...state.liveSegments],
     };
-    setTranscriptState(state.session.transcript_text, state.session.segments);
-    selectView("editor");
-    showExport(false);
+    renderFile();
+    $("tx-key-terms").value = state.session.key_terms;
     switchPage("transcribe");
-    showStage("workspace");
+    showNewTranscript(state.session.transcript_text, state.session.segments);
     return true;
   }
 
@@ -1073,14 +1080,9 @@
       };
       $("tx-key-terms").value = state.session.key_terms;
       $("tx-language").value = state.session.selected_language_label;
-      $("warning-banner").hidden = true;
-      $("export-status").hidden = true;
       renderFile();
-      setTranscriptState(state.session.transcript_text, state.session.segments);
-      selectView("editor");
-      showExport(false);
       switchPage("transcribe");
-      showStage("workspace");
+      showNewTranscript(state.session.transcript_text, state.session.segments);
       $("transcript-editor").focus();
     } catch (error) {
       showToast(error.message, { isError: true });

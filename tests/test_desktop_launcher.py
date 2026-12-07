@@ -1,8 +1,10 @@
 import json
+import socket
 import threading
 from urllib.request import urlopen
 
 import desktop_launcher
+import pytest
 from desktop_launcher import serve_studio
 
 
@@ -26,3 +28,13 @@ def test_browser_mode_can_print_the_url_without_opening_it(monkeypatch, capsys):
     assert not opened
     desktop_launcher.run_browser(url, worker, open_browser=True)
     assert opened == [url]
+
+
+def test_occupied_port_fails_with_an_actionable_message():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        with pytest.raises(RuntimeError, match=f"Local port {port} is already in use"):
+            with serve_studio(port):
+                pytest.fail("A busy port must not open another Studio")

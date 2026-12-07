@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import socket
 import sys
@@ -30,7 +31,12 @@ def serve_studio(port: int = 0):
     from transcribe_local.server import app
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind((LOOPBACK, port))
+        try:
+            listener.bind((LOOPBACK, port))
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE:
+                raise RuntimeError(f"Local port {port} is already in use. Choose another port or omit --port.") from exc
+            raise
         url = f"http://{LOOPBACK}:{listener.getsockname()[1]}"
         server = uvicorn.Server(uvicorn.Config(
             app, log_level="warning", access_log=False, timeout_graceful_shutdown=3,
@@ -80,11 +86,14 @@ def main() -> None:
         parser.error("--port must be between 0 and 65535")
     if args.no_open and not args.browser:
         parser.error("--no-open requires --browser")
-    with serve_studio(args.port) as (url, worker):
-        if args.browser:
-            run_browser(url, worker, open_browser=not args.no_open)
-        else:
-            run_window(url)
+    try:
+        with serve_studio(args.port) as (url, worker):
+            if args.browser:
+                run_browser(url, worker, open_browser=not args.no_open)
+            else:
+                run_window(url)
+    except (OSError, RuntimeError) as exc:
+        parser.exit(1, f"Could not start Studio: {exc}\n")
 
 
 if __name__ == "__main__":

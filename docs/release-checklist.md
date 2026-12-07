@@ -4,9 +4,12 @@ Use a fresh checkout and generated samples. Keep review artifacts in an ignored 
 
 ## Automated checks
 
+With the project's Python environment active and Node on PATH, run the checks below together with `zsh scripts/verify_release.command "$VIRTUAL_ENV/bin/python"`. The command does not download models or touch the installed app.
+
 - Run the Python suite and check browser JavaScript syntax with `node --check web/app.js`.
 - Build the bundle into a new output directory. Confirm a repeat build into that directory refuses to overwrite it.
 - Run `scripts/smoke_macos.py`. It checks the signature, bundled assets, loopback startup, and shutdown with a separate home folder.
+- To check a real speech model too, pass `--recording` (a short generated WAV) and `--model-cache` (a directory with the cached Small model) to the smoke script. It runs offline and verifies all five exports in a temporary home.
 - Run the [local benchmark](benchmarks.md) with a cached model for English and Portuguese. Verify the report names the actual engine and shows audio duration, time, and memory. Check with an empty model cache that no model downloads unless allowed.
 
 ## Manual checks

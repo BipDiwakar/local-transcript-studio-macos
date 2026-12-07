@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import shutil
 import subprocess
 import tempfile
@@ -158,13 +159,19 @@ class SettingsPayload(BaseModel):
     mic_device_index: str | None = None
 
 
+class ExportSegment(BaseModel):
+    start: float
+    end: float
+    text: str
+
+
 class ExportPayload(BaseModel):
     export_type: Literal["txt", "docx", "pdf", "srt", "vtt", "all"]
     template: Literal["Clean Transcript", "Timestamped", "Meeting Notes"] = "Clean Transcript"
     filename: str = "transcription"
     language: str = "English"
     text: str = ""
-    segments: list[dict[str, Any]] = []
+    segments: list[ExportSegment] = []
 
 
 class ClipboardPayload(BaseModel):
@@ -322,6 +329,10 @@ def _write_export(filename: str, extension: str, data: bytes) -> dict[str, str]:
 def export_transcript(payload: ExportPayload) -> dict[str, Any]:
     if not payload.text.strip() and not payload.segments:
         raise HTTPException(status_code=400, detail="Nothing to export yet.")
+
+    for segment in payload.segments:
+        if not (0 <= segment.start <= segment.end and math.isfinite(segment.end * 1000)):
+            raise HTTPException(status_code=422, detail="Caption timestamps must be finite and in order.")
 
     body = payload.text
     if payload.template == "Timestamped" and payload.segments:

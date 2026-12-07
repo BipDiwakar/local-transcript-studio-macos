@@ -148,6 +148,17 @@ def test_export_all_preserves_caption_timing(client, tmp_path, monkeypatch):
     assert paths["vtt"].read_text().startswith("WEBVTT")
 
 
+@pytest.mark.parametrize(("start", "end"), [(3, 2), (-1, 2), (0, "Infinity"), ("invalid", 2)])
+def test_invalid_caption_timing_never_creates_exports(client, tmp_path, monkeypatch, start, end):
+    monkeypatch.setattr(storage, "EXPORT_DIR", tmp_path)
+    response = client.post("/api/export", json={
+        "export_type": "all",
+        "segments": [{"start": start, "end": end, "text": "Test caption"}],
+    })
+    assert response.status_code == 422
+    assert not list(tmp_path.iterdir())
+
+
 def test_clipboard_preserves_text_and_reports_system_errors(client, monkeypatch):
     calls = []
 

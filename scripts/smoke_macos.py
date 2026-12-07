@@ -33,6 +33,19 @@ def await_url(process: subprocess.Popen) -> str:
     raise RuntimeError(f"Studio did not announce its URL:\n{output.decode(errors='replace')}")
 
 
+def smoke_environment(home: Path) -> dict[str, str]:
+    cache = home / ".cache"
+    return {
+        **os.environ,
+        "HOME": str(home),
+        "XDG_CACHE_HOME": str(cache),
+        "HF_HOME": str(cache / "huggingface"),
+        "HF_HUB_CACHE": str(cache / "huggingface" / "hub"),
+        "HF_HUB_OFFLINE": "1",
+        "LTS_RUNTIME_PYTHON": sys.executable,
+    }
+
+
 def verify_bundle(bundle: Path) -> None:
     contents = bundle / "Contents"
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(bundle)], check=True)
@@ -47,15 +60,9 @@ def verify_bundle(bundle: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="studio-smoke-") as directory:
         home = Path(directory) / "home"
         home.mkdir()
-        env = {
-            **os.environ,
-            "HOME": str(home),
-            "HF_HOME": str(home / ".cache" / "huggingface"),
-            "LTS_RUNTIME_PYTHON": sys.executable,
-        }
         with subprocess.Popen(
             [str(executable), "--browser", "--no-open"],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=smoke_environment(home), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         ) as process:
             try:
                 url = await_url(process)

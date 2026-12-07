@@ -4,6 +4,8 @@ Local Transcript Studio is a Mac app for turning recordings into editable transc
 
 Studio runs as a Mac window or in a browser on the same machine. It handles file transcription, editing, exports, and Live captions, with a project library, vocabulary profiles, and storage settings. Build the Mac app from source; this branch does not ship a downloadable installer.
 
+![Transcript editor showing a sample project, with timestamps, notes, and export controls](docs/studio-workspace.png)
+
 ## Build the Mac app
 
 Install Python 3.12, FFmpeg (including ffprobe), and the Xcode Command Line Tools. From this checkout:

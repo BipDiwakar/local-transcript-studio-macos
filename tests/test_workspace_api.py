@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 
 import pytest
@@ -157,6 +158,24 @@ def test_invalid_caption_timing_never_creates_exports(client, tmp_path, monkeypa
     })
     assert response.status_code == 422
     assert not list(tmp_path.iterdir())
+
+
+def test_export_failure_removes_only_files_from_that_attempt(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "EXPORT_DIR", tmp_path)
+    existing = tmp_path / "existing.txt"
+    existing.write_text("Keep this")
+    write = server._write_export
+
+    def fail_later(name, extension, data):
+        if extension == "docx":
+            raise OSError(errno.ENOSPC, "Disk is full")
+        return write(name, extension, data)
+
+    monkeypatch.setattr(server, "_write_export", fail_later)
+    response = client.post("/api/export", json={"export_type": "all", "text": "Demo transcript."})
+    assert response.status_code == 507
+    assert list(tmp_path.iterdir()) == [existing]
+    assert existing.read_text() == "Keep this"
 
 
 def test_clipboard_preserves_text_and_reports_system_errors(client, monkeypatch):

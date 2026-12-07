@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import math
 import shutil
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -317,11 +319,18 @@ def _write_export(filename: str, extension: str, data: bytes) -> dict[str, str]:
     dest = export_path(filename, extension)
     while True:
         try:
-            with dest.open("xb") as file:
-                file.write(data)
-            break
+            file = dest.open("xb")
         except FileExistsError:
             dest = dest.with_name(f"{dest.stem}-{uuid.uuid4().hex[:8]}{dest.suffix}")
+            continue
+        try:
+            with file:
+                file.write(data)
+        except OSError:
+            with suppress(OSError):
+                dest.unlink()
+            raise
+        break
     return {"type": extension, "name": dest.name, "path": str(dest)}
 
 
@@ -345,13 +354,22 @@ def export_transcript(payload: ExportPayload) -> dict[str, Any]:
     targets = [*documents, *subtitles] if payload.export_type == "all" else [payload.export_type]
     created_at = datetime.now()
     files = []
-    for extension in targets:
-        if extension in subtitles:
-            data = subtitles[extension](payload.segments, payload.text)
-        else:
-            data = documents[extension](payload.filename, payload.language, body, created_at)
-        files.append(_write_export(payload.filename, extension, data))
-    return {"folder": str(export_folder()), "files": files}
+    try:
+        folder = export_folder()
+        for extension in targets:
+            if extension in subtitles:
+                data = subtitles[extension](payload.segments, payload.text)
+            else:
+                data = documents[extension](payload.filename, payload.language, body, created_at)
+            files.append(_write_export(payload.filename, extension, data))
+    except (OSError, ValueError) as exc:
+        for file in files:
+            with suppress(OSError):
+                Path(file["path"]).unlink()
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            raise HTTPException(507, "Not enough disk space to finish the export.") from exc
+        raise HTTPException(500, "Could not finish saving the export. Check the folder and try again.") from exc
+    return {"folder": str(folder), "files": files}
 
 
 @app.post("/api/clipboard")

@@ -108,6 +108,7 @@ _PROJECTS_LOCK = threading.Lock()
 _VOCAB_LOCK = threading.Lock()
 _INFERENCE_SLOT = threading.Lock()
 _TERMINAL_STATES = {"completed", "cancelled", "failed"}
+_MAX_RECENT_JOBS = 12
 
 
 class TranscribeRequest(BaseModel):
@@ -660,6 +661,8 @@ def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest
                 job.progress = 1.0
             job.status, job.stage, job.error = status, stage, error
             job.elapsed_sec = round(time.perf_counter() - job.started_at, 2)
+            while len(_JOBS) > _MAX_RECENT_JOBS:
+                _JOBS.pop(next(iter(_JOBS)))
             _INFERENCE_SLOT.release()
 
 

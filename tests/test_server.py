@@ -191,6 +191,25 @@ def test_failed_job_releases_model_and_allows_the_next_job(tmp_path, monkeypatch
         assert wait_for_job(client, second.json()["job_id"], "completed")["result"]["text"] == "Demo"
 
 
+def test_old_finished_jobs_expire_without_hiding_latest_result(tmp_path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.touch()
+    media = server.UploadedMedia("demo", source, source.name, "wav", 0, 0.1, False, {})
+    monkeypatch.setattr(server, "_MEDIA_STORE", {media.media_id: media})
+    monkeypatch.setattr(server, "_JOBS", {})
+    monkeypatch.setattr(server, "_MAX_RECENT_JOBS", 2)
+    monkeypatch.setattr(server, "clear_model_cache", lambda: None)
+    monkeypatch.setattr(server, "_process_recording", lambda *args: {"text": "Demo"})
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        ids = []
+        for _ in range(3):
+            job_id = client.post("/api/transcribe/start", json={"media_id": "demo"}).json()["job_id"]
+            ids.append(job_id)
+            wait_for_job(client, job_id, "completed")
+        assert client.get(f"/api/transcribe/status/{ids[0]}").status_code == 404
+        assert client.get(f"/api/transcribe/status/{ids[-1]}").json()["result"]["text"] == "Demo"
+
+
 def test_upload_checks_real_audio_and_feeds_normalized_pcm_to_the_decoder(tmp_path, monkeypatch):
     root = tmp_path / "uploads"
     monkeypatch.setattr(server, "TEMP_MEDIA_ROOT", root)

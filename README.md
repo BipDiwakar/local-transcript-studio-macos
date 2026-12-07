@@ -2,7 +2,7 @@
 
 Local Transcript Studio is a Mac app for turning recordings into editable transcripts without uploading them to a service. Whisper models are downloaded on first use; transcription runs locally after that.
 
-Studio runs as a Mac window or in a browser on the same machine. It handles file transcription, editing, exports, and Live captions, with a project library, vocabulary profiles, and storage settings. Build the Mac app from source; this branch does not ship a downloadable installer.
+Studio runs as a Mac window or in a browser on the same machine. It handles file transcription, editing, exports, and Live captions, with a project library, vocabulary profiles, and storage settings. Build the Mac app from source; this repository does not ship a downloadable installer. See the [changelog](CHANGELOG.md) for the release scope.
 
 ![Transcript editor showing a sample project, with timestamps, notes, and export controls](docs/studio-workspace.png)
 

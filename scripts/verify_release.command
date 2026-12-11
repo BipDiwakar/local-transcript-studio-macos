@@ -18,3 +18,5 @@ node --check web/app.js
 "$python" -B -m pytest -q -p no:cacheprovider
 zsh scripts/build_macos_app.command "$scratch/dist"
 "$python" -B scripts/smoke_macos.py "$scratch/dist/Local Transcript Studio.app"
+zsh scripts/build_macos_app.command --preview "$scratch/dist"
+"$python" -B scripts/smoke_macos.py "$scratch/dist/Transcript Studio Upgrade Preview.app"

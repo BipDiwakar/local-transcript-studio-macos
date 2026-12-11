@@ -14,8 +14,10 @@ With the project's Python environment active and Node on PATH, run the checks be
 
 ## Manual checks
 
+- For Online, use a confirmed Groq Free-plan account and generated or shareable audio. Check that Cancel at the confirmation sends nothing, and test successful uploads, a key rejection, and the behavior after an actual quota stop. Automated tests simulate Groq and cannot verify real provider quality or account limits.
 - Open the built bundle from Finder and verify the icon, window, and a short file transcription. Repeat offline with the same cached model.
 - Check microphone permission and a short Live session on a Mac. Pause, resume, stop, and open the result in the editor. Verify Stop releases the microphone.
+- Test Live translation in both directions with a real microphone. Keep the two translation tracks separate, check names and numbers, and measure latency from the end of each phrase to its stable translation. Check that a failed or missing pack never prevents original-only captions.
 - Edit and save a draft as a project. Reopen it and check each export format. Test temporary cleanup and confirm the project, originals, and exports remain.
 - In a narrow window, check upload, editor and export, Projects, Vocabulary, and Settings for clipped buttons or controls.
 

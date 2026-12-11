@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import wave
 
@@ -48,3 +49,15 @@ def test_benchmark_cli_uses_offline_mode_and_redacts_input_details(tmp_path, mon
     assert report["model_download_allowed"] is False
     assert "Example transcript." not in report_text
     assert str(source) not in report_text
+
+
+def test_comparison_requires_opt_in_before_touching_groq(tmp_path):
+    source = tmp_path / "demo.wav"
+    source.touch()
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.compare_modes", str(source), "--language", "English", "--mode", "online"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 2
+    assert "--allow-groq-upload" in result.stderr
+    assert not result.stdout

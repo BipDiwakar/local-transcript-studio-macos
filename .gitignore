@@ -13,18 +13,26 @@ benchmarks/artifacts/
 # Credentials and machine-local settings
 .env
 .env.*
+.envrc
+.netrc
+.npmrc
+.pypirc
 *.local
 credentials.json
 secrets.toml
 *.pem
 *.key
+*.p8
 *.p12
 *.pfx
+*.keychain*
 id_rsa*
 id_ed25519*
 
 # Local data and generated documents
 recordings/
+release-artifacts/
+translation-models/
 projects/
 exports/
 models/
@@ -45,6 +53,8 @@ vocabulary_profiles.json
 *.ogg
 *.mp4
 *.mov
+*.aiff
+*.caf
 *.mkv
 *.webm
 *.docx

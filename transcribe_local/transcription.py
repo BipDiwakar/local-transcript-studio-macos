@@ -2,20 +2,21 @@ from __future__ import annotations
 
 import contextlib
 import gc
+import importlib.util
 import os
 import platform
 import re
 import sys
 import threading
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
-from .config import MLX_MODEL_REPOS
+from .config import EFFICIENCY_ENGINE, EFFICIENCY_THREADS, MLX_MODEL_REPOS
 from .formatting import assemble_paragraphs
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ class TranscriptResult:
 
 _MODEL_LOCK = threading.Lock()
 _MLX_PROBE_LOCK = threading.Lock()
-_LOADED_FASTER_MODEL: tuple[str, WhisperModel] | None = None
+_LOADED_FASTER_MODEL: tuple[str, int, WhisperModel] | None = None
 _WINDOW_SECONDS = 90
 _SAMPLE_RATE = 16000
 
@@ -69,9 +70,18 @@ def is_mlx_available() -> bool:
         return _probe_mlx_available()
 
 
+def mlx_runtime_installed() -> bool:
+    return (
+        platform.system() == "Darwin"
+        and platform.machine().lower() == "arm64"
+        and importlib.util.find_spec("mlx") is not None
+        and importlib.util.find_spec("mlx_whisper") is not None
+    )
+
+
 @cache
 def _probe_mlx_available() -> bool:
-    if platform.system() != "Darwin" or platform.machine().lower() != "arm64":
+    if not mlx_runtime_installed():
         return False
     try:
         import mlx.core as mx  # type: ignore
@@ -112,17 +122,17 @@ def clear_model_cache() -> None:
     gc.collect()
 
 
-def get_model(model_name: str) -> WhisperModel:
+def get_model(model_name: str, *, cpu_threads: int | None = None) -> WhisperModel:
     global _LOADED_FASTER_MODEL
+    threads = cpu_threads if cpu_threads is not None else optimal_cpu_threads()
     with _MODEL_LOCK:
-        if _LOADED_FASTER_MODEL is not None and _LOADED_FASTER_MODEL[0] == model_name:
-            return _LOADED_FASTER_MODEL[1]
+        if _LOADED_FASTER_MODEL is not None and _LOADED_FASTER_MODEL[:2] == (model_name, threads):
+            return _LOADED_FASTER_MODEL[2]
 
         # Explicitly release previous model before allocating new weights (important on 8 GB RAM).
         _LOADED_FASTER_MODEL = None
         gc.collect()
 
-        threads = optimal_cpu_threads()
         from faster_whisper import WhisperModel
 
         model = WhisperModel(
@@ -132,7 +142,7 @@ def get_model(model_name: str) -> WhisperModel:
             cpu_threads=threads,
             num_workers=1,
         )
-        _LOADED_FASTER_MODEL = (model_name, model)
+        _LOADED_FASTER_MODEL = (model_name, threads, model)
         return model
 
 
@@ -217,13 +227,18 @@ def transcribe_audio(
     if cancel_event and cancel_event.is_set():
         raise CancelledTranscriptionError("Transcription cancelled.")
 
-    chosen_engine = engine if (engine == "mlx-whisper" and is_mlx_available()) else "faster-whisper"
+    if engine == "mlx-whisper" and not is_mlx_available():
+        raise RuntimeError("Optional Apple Silicon acceleration is not ready. Choose a CPU engine or complete MLX setup.")
+    chosen_engine = engine
 
     if progress_callback:
-        engine_label = "Apple Silicon GPU" if chosen_engine == "mlx-whisper" else "local speech model"
+        engine_label = {
+            "mlx-whisper": "Apple Silicon GPU", EFFICIENCY_ENGINE: "Efficiency, 2 CPU threads",
+        }.get(chosen_engine, "local speech model")
         progress_callback(0.08, f"Loading {model_name} ({engine_label}). First download may take a moment.")
 
-    model = get_model(model_name) if chosen_engine == "faster-whisper" else None
+    threads = EFFICIENCY_THREADS if engine == EFFICIENCY_ENGINE else None
+    model = get_model(model_name, cpu_threads=threads) if engine != "mlx-whisper" else None
     batched = None
     if model is not None:
         from faster_whisper import BatchedInferencePipeline
@@ -279,7 +294,7 @@ def transcribe_audio(
 
     if progress_callback:
         progress_callback(1.0, "Transcription complete")
-    return result
+    return replace(result, engine_used=chosen_engine)
 
 
 def _run_faster_whisper_transcription(

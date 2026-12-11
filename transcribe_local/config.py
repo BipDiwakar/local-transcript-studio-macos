@@ -109,8 +109,12 @@ MLX_MODEL_REPOS: dict[str, str] = {
     "large-v3": "mlx-community/whisper-large-v3-mlx",
 }
 
+EFFICIENCY_ENGINE = "efficiency"
+EFFICIENCY_THREADS = 2
+
 ENGINES: dict[str, str] = {
     "faster-whisper": "CPU Optimized (faster-whisper)",
+    EFFICIENCY_ENGINE: "Efficiency (2 CPU threads)",
     "mlx-whisper": "Apple Silicon GPU (MLX)",
 }
 

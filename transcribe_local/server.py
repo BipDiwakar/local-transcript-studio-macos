@@ -24,7 +24,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import cloud
-from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
+from .config import DEFAULT_MAX_FILE_MB, EFFICIENCY_ENGINE, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
 from .exporters import docx_bytes, pdf_bytes, srt_bytes, txt_bytes, vtt_bytes
 from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings, timestamped_text
 from .live import LiveTranscriber
@@ -68,7 +68,7 @@ from .transcription import (
     build_hotwords,
     build_initial_prompt,
     clear_model_cache,
-    is_mlx_available,
+    mlx_runtime_installed,
     transcribe_audio,
 )
 
@@ -503,7 +503,8 @@ def api_clear_temp() -> dict[str, str]:
 
 
 def _cache_flags(model: str, available: set[tuple[str, str]]) -> dict[str, bool]:
-    return {engine: (model, engine) in available for engine in ENGINES}
+    return {engine: (model, "faster-whisper" if engine == EFFICIENCY_ENGINE else engine) in available
+            for engine in ENGINES}
 
 
 def _preset_payload(available: set[tuple[str, str]]) -> list[dict[str, Any]]:
@@ -534,7 +535,7 @@ def audio_devices() -> dict[str, Any]:
 def bootstrap() -> dict[str, Any]:
     settings = load_settings()
     session = load_session()
-    mlx_ready = is_mlx_available()
+    mlx_ready = mlx_runtime_installed()
     available = {(item["model"], item["engine"]) for item in model_cache_entries() if item["complete"]}
     return {
         "session": session,
@@ -545,7 +546,7 @@ def bootstrap() -> dict[str, Any]:
             {
                 "id": eng_id,
                 "label": label,
-                "available": True if eng_id == "faster-whisper" else mlx_ready,
+                "available": eng_id != "mlx-whisper" or mlx_ready,
             }
             for eng_id, label in ENGINES.items()
         ],
@@ -747,6 +748,8 @@ def start_transcription(req: TranscribeRequest) -> dict[str, str]:
         raise HTTPException(status_code=400, detail=f"Unknown language: {req.language_label}")
     if req.engine not in ENGINES:
         raise HTTPException(status_code=400, detail=f"Unknown engine: {req.engine}")
+    if req.mode == "offline" and req.engine == "mlx-whisper" and not mlx_runtime_installed():
+        raise HTTPException(status_code=400, detail="Apple Silicon acceleration is optional. Choose a CPU engine or install the MLX runtime.")
     if req.mode == "online":
         if not req.upload_consent:
             raise HTTPException(status_code=400, detail="Confirm sharing the audio and vocabulary with Groq first.")

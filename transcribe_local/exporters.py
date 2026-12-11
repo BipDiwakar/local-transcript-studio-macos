@@ -6,14 +6,6 @@ from pathlib import Path
 from typing import Any, Sequence
 from xml.sax.saxutils import escape
 
-from docx import Document
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer
-
 from .formatting import segments_to_srt, segments_to_vtt
 
 
@@ -25,6 +17,9 @@ _REGISTERED_FONT_NAME: str | None = None
 
 
 def _pdf_font_name() -> str:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
     global _REGISTERED_FONT_NAME
     if _REGISTERED_FONT_NAME is not None:
         return _REGISTERED_FONT_NAME
@@ -56,6 +51,8 @@ def txt_bytes(filename: str, language: str, text: str, created_at: datetime) -> 
 
 
 def docx_bytes(filename: str, language: str, text: str, created_at: datetime) -> bytes:
+    from docx import Document
+
     document = Document()
     document.add_heading(filename, level=1)
     document.add_paragraph(f"Selected language: {language}")
@@ -72,6 +69,11 @@ def docx_bytes(filename: str, language: str, text: str, created_at: datetime) ->
 
 
 def pdf_bytes(filename: str, language: str, text: str, created_at: datetime) -> bytes:
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer
+
     output = BytesIO()
     doc = SimpleDocTemplate(
         output,

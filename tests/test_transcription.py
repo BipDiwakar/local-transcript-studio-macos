@@ -5,6 +5,7 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import numpy as np
@@ -15,9 +16,27 @@ from transcribe_local import transcription
 def test_importing_server_does_not_load_the_cpu_decoder():
     subprocess.run(
         [sys.executable, "-B", "-c",
-         "import sys; import transcribe_local.server; assert 'faster_whisper' not in sys.modules"],
+         "import sys; import transcribe_local.server; "
+         "assert not {'faster_whisper', 'docx', 'reportlab', 'mlx'}.intersection(sys.modules)"],
         check=True,
     )
+
+
+def test_cpu_model_cache_respects_efficiency_thread_count(monkeypatch):
+    models = []
+
+    def make_model(name, *, cpu_threads, **kwargs):
+        models.append((name, cpu_threads))
+        return object()
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=make_model))
+    monkeypatch.setattr(transcription, "_LOADED_FASTER_MODEL", None)
+    monkeypatch.setattr(transcription, "optimal_cpu_threads", lambda: 4)
+    one = transcription.get_model("small")
+    two = transcription.get_model("small", cpu_threads=2)
+    assert two is not one
+    assert transcription.get_model("small", cpu_threads=2) is two
+    assert models == [("small", 4), ("small", 2)]
 
 from transcribe_local.transcription import (
     CancelledTranscriptionError,

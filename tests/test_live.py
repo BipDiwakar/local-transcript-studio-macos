@@ -111,3 +111,76 @@ def test_microphone_with_no_audio_exits_with_actionable_error(monkeypatch):
     assert not worker.is_alive()
     assert transcriber._stop_event.is_set()
     assert events[0]["type"] == "error" and "No microphone audio" in events[0]["message"]
+
+
+def test_quiet_speech_commits_after_first_pause_without_partial_decode(monkeypatch):
+    events = []
+    transcriber = LiveTranscriber(event_callback=events.append)
+    silence = bytes(live.CHUNK_SAMPLES * 2)
+    quiet_pcm = (np.sin(np.linspace(0, 40, live.CHUNK_SAMPLES)) * 235).astype(np.int16).tobytes()
+    for _ in range(6):
+        transcriber.ingest_pcm_bytes(silence)
+    for _ in range(9):
+        transcriber.ingest_pcm_bytes(quiet_pcm)
+    for _ in range(8):
+        transcriber.ingest_pcm_bytes(silence)
+    calls = []
+
+    def decode(samples, *, beam_size):
+        calls.append((len(samples), beam_size))
+        transcriber._stop_event.set()
+        return "Quiet speech.", "en"
+
+    monkeypatch.setattr(transcriber, "_decode_samples", decode)
+    worker = threading.Thread(target=transcriber._worker_loop, daemon=True)
+    worker.start()
+    worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert len(calls) == 1 and calls[0][1] == 2
+    assert [event["segment"]["text"] for event in events if event["type"] == "committed"] == ["Quiet speech."]
+
+
+def test_backlogged_speech_stays_bounded_and_keeps_ordered_timestamps(monkeypatch):
+    events = []
+    transcriber = LiveTranscriber(event_callback=events.append)
+    speech = np.full(live.CHUNK_SAMPLES, 3000, dtype=np.int16).tobytes()
+    for _ in range(220):
+        transcriber.ingest_pcm_bytes(speech)
+    assert transcriber._buffered_samples <= live.MAX_BACKLOG_SEC * SAMPLE_RATE
+    assert sum(event["type"] == "capture_warning" for event in events) == 1
+    windows = []
+
+    def decode(samples, *, beam_size):
+        windows.append(len(samples))
+        return ("First phrase." if len(windows) == 1 else "Next statement."), "en"
+
+    monkeypatch.setattr(transcriber, "_decode_samples", decode)
+    transcriber._commit_current_buffer(split_tail=True)
+    transcriber._commit_current_buffer(split_tail=True)
+    assert max(windows) <= live.MAX_WINDOW_SEC * SAMPLE_RATE
+    assert transcriber.segments[0]["start"] < transcriber.segments[1]["start"]
+    assert abs(transcriber.segments[0]["end"] - transcriber.segments[1]["start"] - live.OVERLAP_KEEP_SEC) < 0.02
+
+
+def test_separate_live_phrases_can_repeat_the_same_words(monkeypatch):
+    transcriber = LiveTranscriber(event_callback=lambda event: None)
+    speech = np.full(SAMPLE_RATE, 3000, dtype=np.int16).tobytes()
+    monkeypatch.setattr(transcriber, "_decode_samples", lambda *args, **kwargs: ("Please repeat that.", "en"))
+    for _ in range(2):
+        transcriber.ingest_pcm_bytes(speech)
+        transcriber._commit_current_buffer(split_tail=False)
+    assert [segment["text"] for segment in transcriber.segments] == ["Please repeat that.", "Please repeat that."]
+
+
+def test_efficiency_live_reuses_model_on_two_threads(monkeypatch):
+    models = []
+
+    def get_model(name, *, cpu_threads):
+        models.append((name, cpu_threads))
+        return SimpleNamespace(transcribe=lambda *args, **kwargs: ([SimpleNamespace(text="Speech.")],
+                                                                  SimpleNamespace(language="pt")))
+
+    monkeypatch.setattr(live, "get_model", get_model)
+    transcriber = LiveTranscriber(engine="efficiency", language_code="pt", event_callback=lambda event: None)
+    assert transcriber._decode_samples(np.ones(SAMPLE_RATE, dtype=np.float32), beam_size=2) == ("Speech.", "pt")
+    assert models == [("small", 2)]

@@ -38,7 +38,7 @@ def test_bootstrap_reports_defaults_and_local_model_status(monkeypatch):
     monkeypatch.setattr(server, "load_session", lambda: {})
     monkeypatch.setattr(server, "load_settings", lambda: {"language_label": "English"})
     monkeypatch.setattr(server, "load_vocab_profiles", lambda: {})
-    monkeypatch.setattr(server, "is_mlx_available", lambda: False)
+    monkeypatch.setattr(server, "mlx_runtime_installed", lambda: False)
     scans = []
 
     def scan():
@@ -56,11 +56,13 @@ def test_bootstrap_reports_defaults_and_local_model_status(monkeypatch):
     assert "Portuguese" in data["languages"]
     assert data["settings"]["language_label"] == "English"
     balanced = next(preset for preset in data["presets"] if preset["label"] == "Balanced")
-    assert balanced["cached"] == {"faster-whisper": True, "mlx-whisper": False}
+    assert balanced["cached"] == {"efficiency": True, "faster-whisper": True, "mlx-whisper": False}
     small = next(model for model in data["live_models"] if model["id"] == "small")
     assert small["cached"] == balanced["cached"]
     assert scans == [1]
-    assert any(engine["available"] for engine in data["engines"])
+    assert {engine["id"]: engine["available"] for engine in data["engines"]} == {
+        "efficiency": True, "faster-whisper": True, "mlx-whisper": False,
+    }
 
 
 def test_upload_rejects_bad_extensions_and_rolls_back_oversized_files(tmp_path, monkeypatch):

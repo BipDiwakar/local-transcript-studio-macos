@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from .config import MLX_MODEL_REPOS
+from .config import EFFICIENCY_ENGINE, EFFICIENCY_THREADS, MLX_MODEL_REPOS
 from .formatting import assemble_paragraphs
 from .media import find_media_binary
 from .transcription import build_hotwords, build_initial_prompt, get_model, is_mlx_available
@@ -21,10 +21,11 @@ SAMPLE_RATE = 16000
 CHUNK_MS = 100
 CHUNK_SAMPLES = SAMPLE_RATE * CHUNK_MS // 1000  # 1600 samples = 3200 bytes
 VAD_FRAME_SAMPLES = SAMPLE_RATE // 50
+SILENCE_COMMIT_SEC = 0.75
+MAX_WINDOW_SEC = 6.0
+MAX_BACKLOG_SEC = 15.0
+DECODE_STOP_GRACE_SEC = 3.0
 MIC_FRAME_TIMEOUT_SEC = 7.0
-SILENCE_COMMIT_SEC = 1.1
-PARTIAL_INTERVAL_SEC = 1.2
-MAX_WINDOW_SEC = 18.0
 OVERLAP_KEEP_SEC = 0.4
 
 
@@ -101,7 +102,8 @@ class LiveTranscriber:
     ) -> None:
         self.device_index = device_index
         self.model_name = model_name
-        self.engine = engine if (engine == "mlx-whisper" and is_mlx_available()) else "faster-whisper"
+        self.engine = engine
+        self._threads = EFFICIENCY_THREADS if engine == EFFICIENCY_ENGINE else None
         self.language_code = language_code
         self.key_terms = key_terms
         self.event_callback = event_callback
@@ -117,11 +119,13 @@ class LiveTranscriber:
         self._noise_floor = 0.002
         self._buffer_start_time = 0.0
         self._session_elapsed = 0.0
-        self._last_partial_at = 0.0
+        self._warned_backlog = False
+        self._has_overlap = False
 
         self._process: subprocess.Popen[bytes] | None = None
         self._reader_thread: threading.Thread | None = None
         self._worker_thread: threading.Thread | None = None
+        self._warm_on_speech = False
 
         self.segments: list[dict[str, Any]] = []
         self.full_text = ""
@@ -157,6 +161,7 @@ class LiveTranscriber:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
+        self._warm_on_speech = self.engine != "mlx-whisper"
         self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
         self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self._reader_thread.start()
@@ -177,7 +182,9 @@ class LiveTranscriber:
             self._buffered_samples = 0
             self._speech_detected = False
             self._silence_elapsed = 0.0
-            self._session_elapsed = self._buffer_start_time = self._last_partial_at = 0.0
+            self._session_elapsed = self._buffer_start_time = 0.0
+            self._warned_backlog = False
+            self._has_overlap = False
             self.segments.clear()
             self.full_text = ""
             self.event_callback({"type": "cleared"})
@@ -269,6 +276,13 @@ class LiveTranscriber:
                     self._buffered_samples -= dropped.size
                     self._buffer_start_time += dropped.size / SAMPLE_RATE
 
+            while self._buffered_samples > int(MAX_BACKLOG_SEC * SAMPLE_RATE) and self._speech_chunks:
+                dropped = self._speech_chunks.popleft()
+                self._buffered_samples -= dropped.size
+                self._buffer_start_time += dropped.size / SAMPLE_RATE
+                if not self._warned_backlog:
+                    self._warned_backlog = True
+                    self.event_callback({"type": "capture_warning", "message": "Live fell behind. Some audio was skipped; try the Tiny model for lower latency."})
 
         norm_level = min(1.0, rms * 6.0)
         self.event_callback(
@@ -281,8 +295,8 @@ class LiveTranscriber:
         return norm_level
 
     def _worker_loop(self) -> None:
-        while not self._stop_event.is_set():
-            time.sleep(0.15)
+        needs_warmup = self._warm_on_speech
+        while not self._stop_event.wait(0.08):
             if self._pause_event.is_set():
                 continue
 
@@ -291,30 +305,32 @@ class LiveTranscriber:
                 speech_seen = self._speech_detected
                 silence_sec = self._silence_elapsed
 
-            if not speech_seen or dur < 0.6:
+            if not speech_seen:
+                continue
+            if needs_warmup:
+                try:
+                    get_model(self.model_name, cpu_threads=self._threads)
+                except Exception:
+                    if not self._stop_event.is_set():
+                        self.event_callback({"type": "error", "message": "Could not load the Live speech model. Check the model cache or try another model."})
+                    return
+                needs_warmup = False
+                continue
+            if dur < 0.6:
                 continue
 
             should_commit = silence_sec >= SILENCE_COMMIT_SEC or dur >= MAX_WINDOW_SEC
             if should_commit:
                 self._commit_current_buffer(split_tail=dur >= MAX_WINDOW_SEC)
-                continue
-
-            now = time.monotonic()
-            if now - self._last_partial_at >= PARTIAL_INTERVAL_SEC:
-                self._last_partial_at = now
-                self._emit_partial()
 
         # Flush final utterance on stop
-        with self._buf_lock:
-            has_tail = self._speech_detected and (self._buffered_samples / SAMPLE_RATE) >= 0.4
-        if has_tail:
-            self._commit_current_buffer(split_tail=False)
-
-    def _snapshot_buffer(self) -> tuple[np.ndarray, int]:
-        with self._buf_lock:
-            if not self._speech_chunks:
-                return np.empty(0, dtype=np.float32), self._generation
-            return np.concatenate(list(self._speech_chunks)), self._generation
+        while True:
+            with self._buf_lock:
+                duration = self._buffered_samples / SAMPLE_RATE
+                has_tail = self._speech_detected and duration >= 0.45
+            if not has_tail:
+                return
+            self._commit_current_buffer(split_tail=duration >= MAX_WINDOW_SEC)
 
     def _decode_samples(self, samples: np.ndarray, *, beam_size: int) -> tuple[str, str | None]:
         prompt = build_initial_prompt(self.key_terms)
@@ -339,7 +355,7 @@ class LiveTranscriber:
             out = mlx_whisper.transcribe(samples, **kwargs)
             return str(out.get("text", "")).strip(), out.get("language")
 
-        model = get_model(self.model_name)
+        model = get_model(self.model_name, cpu_threads=self._threads)
         segments, info = model.transcribe(
             samples,
             language=self.language_code,
@@ -355,20 +371,6 @@ class LiveTranscriber:
         text = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
         return text, getattr(info, "language", None)
 
-    def _emit_partial(self) -> None:
-        samples, generation = self._snapshot_buffer()
-        if samples.size < int(0.5 * SAMPLE_RATE):
-            return
-        try:
-            text, _ = self._decode_samples(samples, beam_size=1)
-        except Exception:
-            return
-        with self._buf_lock:
-            if generation == self._generation:
-                deduped = deduplicate_overlap(self.full_text, text)
-                if deduped:
-                    self.event_callback({"type": "partial", "text": deduped})
-
     def _commit_current_buffer(self, *, split_tail: bool) -> None:
         with self._buf_lock:
             if not self._speech_chunks:
@@ -376,15 +378,19 @@ class LiveTranscriber:
             samples = np.concatenate(list(self._speech_chunks))
             start_time = self._buffer_start_time
             generation = self._generation
+            had_overlap = self._has_overlap
+            self._has_overlap = split_tail
             if split_tail:
-                commit_samples, overlap_tail = split_buffer_at_low_energy(samples)
+                window = int(MAX_WINDOW_SEC * SAMPLE_RATE)
+                commit_samples, overlap_tail = split_buffer_at_low_energy(samples[:window], search_tail_sec=1.0)
+                overlap_tail = np.concatenate((overlap_tail, samples[window:]))
                 self._speech_chunks.clear()
                 if overlap_tail.size > 0:
                     self._speech_chunks.append(overlap_tail)
                 self._buffered_samples = overlap_tail.size
-                self._buffer_start_time = start_time + (commit_samples.size - overlap_tail.size) / SAMPLE_RATE
+                self._buffer_start_time = start_time + (samples.size - overlap_tail.size) / SAMPLE_RATE
                 self._speech_detected = True
-                self._silence_elapsed = 0.0
+                self._silence_elapsed = min(self._silence_elapsed, overlap_tail.size / SAMPLE_RATE)
             else:
                 commit_samples = samples
                 self._speech_chunks.clear()
@@ -407,7 +413,8 @@ class LiveTranscriber:
         with self._buf_lock:
             if generation != self._generation:
                 return
-            clean_text = deduplicate_overlap(self.full_text, raw_text)
+            previous_text = self.segments[-1]["text"] if had_overlap and self.segments else ""
+            clean_text = deduplicate_overlap(previous_text, raw_text)
             if not clean_text:
                 self.event_callback({"type": "partial", "text": ""})
                 return

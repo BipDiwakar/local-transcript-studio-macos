@@ -13,8 +13,8 @@ from pathlib import Path
 
 import uvicorn
 
+from transcribe_local.profile import APP_TITLE
 
-APP_TITLE = "Local Transcript Studio"
 LOOPBACK = "127.0.0.1"
 
 

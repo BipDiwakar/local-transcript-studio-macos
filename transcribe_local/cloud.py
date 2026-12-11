@@ -14,12 +14,13 @@ from threading import Event
 from typing import Callable
 
 from .formatting import assemble_paragraphs
+from .profile import KEYCHAIN_SERVICE
 from .transcription import CancelledTranscriptionError, TranscriptResult, TranscriptSegment
 
 MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
 CHUNK_SECONDS = 600
 MAX_RECORDING_SECONDS = 7200
-SERVICE = "Local Transcript Studio - Groq"
+SERVICE = KEYCHAIN_SERVICE
 
 
 class CloudError(RuntimeError):

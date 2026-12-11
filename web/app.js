@@ -1490,7 +1490,12 @@
             showToast(error.message, { isError: true });
           }
         });
-        row.append(meta, delBtn);
+        row.append(meta);
+        if (m.shared) {
+          meta.querySelector("span").textContent += " · Shared";
+        } else {
+          row.append(delBtn);
+        }
         list.appendChild(row);
       }
     } catch (err) {

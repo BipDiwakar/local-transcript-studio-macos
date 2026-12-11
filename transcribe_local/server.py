@@ -29,6 +29,7 @@ from .exporters import docx_bytes, pdf_bytes, srt_bytes, txt_bytes, vtt_bytes
 from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings, timestamped_text
 from .live import LiveTranscriber
 from .live_translation import DIRECTIONS, LocalTranslator, runtime_available as translation_runtime_available
+from .profile import APP_TITLE
 from .media import (
     MediaError,
     analyze_audio,
@@ -207,7 +208,7 @@ class LiveStartPayload(BaseModel):
     translate: StrictBool = False
 
 
-app = FastAPI(title="Local Transcript Studio", version="2.0.0")
+app = FastAPI(title=APP_TITLE, version="2.0.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
@@ -510,8 +511,11 @@ def api_remove_model(repo_id: str) -> dict[str, Any]:
     if not _INFERENCE_SLOT.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Stop transcription before removing a model.")
     try:
-        if not any(item["id"] == repo_id for item in model_cache_entries(force_refresh=True)):
+        entry = next((item for item in model_cache_entries(force_refresh=True) if item["id"] == repo_id), None)
+        if entry is None:
             raise HTTPException(status_code=404, detail="Cached transcription model not found.")
+        if entry.get("shared"):
+            raise HTTPException(status_code=403, detail="Shared models cannot be removed from this Studio cache.")
         clear_model_cache()
         if not remove_cached_model(repo_id):
             raise HTTPException(status_code=404, detail="Cached transcription model not found.")

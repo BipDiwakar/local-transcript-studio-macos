@@ -11,14 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import MLX_MODEL_REPOS, QUALITY_PRESETS
+from .profile import APP_SUPPORT_DIR, EXPORT_DIR
 
 
-APP_SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "Local Transcript Studio"
 SESSION_PATH = APP_SUPPORT_DIR / "session.json"
 VOCAB_PATH = APP_SUPPORT_DIR / "vocabulary_profiles.json"
 SETTINGS_PATH = APP_SUPPORT_DIR / "settings.json"
 PROJECTS_DIR = APP_SUPPORT_DIR / "projects"
-EXPORT_DIR = Path.home() / "Downloads" / "Local Transcript Studio Exports"
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "engine": "faster-whisper",
@@ -359,6 +358,7 @@ def model_cache_entries(*, force_refresh: bool = False) -> list[dict[str, Any]]:
                 "model": model_name,
                 "engine": engine,
                 "path": str(path),
+                "shared": path.is_symlink(),
                 "size": directory_size(path),
                 "complete": _has_complete_weights(path, engine),
             }

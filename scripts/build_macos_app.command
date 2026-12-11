@@ -2,10 +2,16 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+name="Local Transcript Studio.app"
+preview=0
+if [[ "${1:-}" == "--preview" ]]; then
+  preview=1
+  name="Transcript Studio Upgrade Preview.app"
+  shift
+fi
 output="${1:-$root/dist}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
-name="Local Transcript Studio.app"
 destination="$output/$name"
 
 if [[ -e "$destination" || -L "$destination" ]]; then
@@ -22,6 +28,13 @@ mkdir -p "$bundle/Contents/MacOS" "$project/assets" "$project/transcribe_local" 
 
 clang -Wall -Wextra -Werror "$root/mac_launcher.c" -o "$bundle/Contents/MacOS/LocalTranscriptStudio"
 install -m 644 "$root/packaging/Info.plist" "$bundle/Contents/Info.plist"
+if (( preview )); then
+  plist="$bundle/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Set :CFBundleName Transcript Studio Upgrade Preview' "$plist"
+  /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Transcript Studio Upgrade Preview' "$plist"
+  /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier local.transcript.studio.upgradepreview' "$plist"
+  install -m 644 /dev/null "$resources/preview"
+fi
 install -m 644 "$root/assets/AppIcon.icns" "$resources/AppIcon.icns"
 install -m 755 "$root/packaging/launch_app.command" "$resources/launch_app.command"
 install -m 644 "$root/packaging/runtime.zsh" "$resources/runtime.zsh"

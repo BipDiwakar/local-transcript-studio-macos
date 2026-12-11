@@ -2,9 +2,18 @@
 set -euo pipefail
 
 resources="$(cd "$(dirname "$0")" && pwd)"
+if [[ -f "$resources/preview" ]]; then
+  export LTS_PROFILE=preview
+  profile="$HOME/Library/Application Support/Transcript Studio Upgrade Preview"
+  export HF_HOME="$profile/huggingface"
+  export HF_HUB_CACHE="$HF_HOME/hub"
+  log_dir="$profile/logs"
+else
+  unset LTS_PROFILE
+  log_dir="$HOME/Library/Logs/Local Transcript Studio"
+fi
 if (( $# == 0 )); then
   umask 077
-  log_dir="$HOME/Library/Logs/Local Transcript Studio"
   mkdir -p "$log_dir"
   exec >> "$log_dir/desktop.log" 2>&1
 fi

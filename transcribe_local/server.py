@@ -114,6 +114,7 @@ _TRANSLATION_DOWNLOAD = threading.Lock()
 _INFERENCE_SLOT = threading.Lock()
 _TERMINAL_STATES = {"completed", "cancelled", "failed"}
 _MAX_RECENT_JOBS = 12
+_LIVE_TRANSLATION_STOP_GRACE_SEC = 2.0
 
 
 class TranscribeRequest(BaseModel):
@@ -900,7 +901,7 @@ async def live_ws(websocket: WebSocket) -> None:
     loop = asyncio.get_running_loop()
     events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     capture: LiveTranscriber | None = None
-    shutdown: asyncio.Task[None] | None = None
+    shutdown: asyncio.Task[bool] | None = None
     translations: asyncio.Queue[tuple[int, dict[str, Any]] | None] = asyncio.Queue(maxsize=8)
     translation_task: asyncio.Task[None] | None = None
     generation = 0
@@ -930,7 +931,7 @@ async def live_ws(websocket: WebSocket) -> None:
     def emit_capture(event: dict[str, Any]) -> None:
         def enqueue() -> None:
             nonlocal generation, warned
-            if translation_task is not None and event.get("state") == "stopped":
+            if event.get("state") == "stopped":
                 return
             emit(event)
             kind = event.get("type")
@@ -954,27 +955,38 @@ async def live_ws(websocket: WebSocket) -> None:
             await websocket.send_json(event)
         await websocket.close()
 
-    async def stop_capture() -> None:
+    async def stop_capture() -> bool:
         nonlocal capture, shutdown
         if capture is not None:
             active, capture = capture, None
 
-            def finish() -> None:
+            def release_slot() -> None:
                 try:
-                    active.stop(wait_for_decoder=True)
+                    clear_model_cache()
+                except Exception:
+                    _LOG.exception("Unable to clear the Live speech model cache")
+                finally:
+                    _INFERENCE_SLOT.release()
+
+            def finish_late() -> None:
+                active.wait_for_decoder()
+                release_slot()
+
+            def finish() -> bool:
+                try:
+                    drained = active.stop(wait_for_decoder=True)
                 except Exception:
                     _LOG.exception("Unable to stop Live capture cleanly")
-                finally:
-                    try:
-                        clear_model_cache()
-                    except Exception:
-                        _LOG.exception("Unable to clear the Live speech model cache")
-                    finally:
-                        _INFERENCE_SLOT.release()
+                    drained = False
+                if drained is False:
+                    # The mic is closed, but never start a second decoder while the old one unwinds.
+                    threading.Thread(target=finish_late, daemon=True).start()
+                    return False
+                release_slot()
+                return True
 
             shutdown = asyncio.create_task(asyncio.to_thread(finish))
-        if shutdown is not None:
-            await asyncio.shield(shutdown)
+        return await asyncio.shield(shutdown) if shutdown is not None else True
 
     async def receive_commands() -> bool:
         nonlocal capture, translation_task
@@ -990,15 +1002,19 @@ async def live_ws(websocket: WebSocket) -> None:
                 continue
             action = message.get("action")
             if action == "stop":
-                await stop_capture()
+                had_capture = capture is not None
+                drained = await stop_capture()
+                if not drained:
+                    emit({"type": "capture_warning", "message": "Live stopped before the last phrase could finish. Completed captions are kept."})
                 if translation_task is not None:
                     try:
-                        async with asyncio.timeout(8):
+                        async with asyncio.timeout(_LIVE_TRANSLATION_STOP_GRACE_SEC):
                             await translations.put(None)
                             await asyncio.shield(translation_task)
                     except TimeoutError:
                         translation_task.cancel()
                         translation_warning("Translation did not finish in time. Original captions are still available.")
+                if had_capture:
                     emit({"type": "status", "state": "stopped"})
                 events.put_nowait(None)
                 return True

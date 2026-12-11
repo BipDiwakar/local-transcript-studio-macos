@@ -207,3 +207,48 @@ def test_clear_discards_in_flight_translation(capture_client, monkeypatch):
         assert socket.receive_json()["segment"]["text"] == "Final sample"
         assert socket.receive_json()["segment"]["text"] == "Translated: Final sample"
         assert socket.receive_json()["state"] == "stopped"
+
+
+def test_live_stop_keeps_transcript_when_translation_is_too_slow(capture_client, monkeypatch):
+    client, _ = capture_client
+    release = threading.Event()
+    monkeypatch.setattr(server, "translation_runtime_available", lambda: True)
+    monkeypatch.setattr(server, "_LIVE_TRANSLATION_STOP_GRACE_SEC", 0.05)
+    monkeypatch.setattr(LocalTranslator, "installed", lambda self, source: True)
+
+    def translate(*args):
+        release.wait(2)
+        return "Too late."
+
+    monkeypatch.setattr(LocalTranslator, "translate", translate)
+    try:
+        with client.websocket_connect(SOCKET_URL) as socket:
+            socket.send_json({"action": "start", "translate": True})
+            assert socket.receive_json()["state"] == "listening"
+            socket.send_json({"action": "stop"})
+            assert socket.receive_json()["type"] == "committed"
+            assert socket.receive_json()["type"] == "translation_warning"
+            assert socket.receive_json()["state"] == "stopped"
+    finally:
+        release.set()
+
+
+def test_slow_live_decoder_releases_the_socket_but_not_the_slot(capture_client, monkeypatch):
+    client, _ = capture_client
+    release = threading.Event()
+    monkeypatch.setattr(FakeCapture, "stop", lambda self, **kwargs: False)
+    monkeypatch.setattr(FakeCapture, "wait_for_decoder", lambda self: release.wait(2), raising=False)
+    try:
+        with client.websocket_connect(SOCKET_URL) as socket:
+            socket.send_json({"action": "start"})
+            assert socket.receive_json()["state"] == "listening"
+            socket.send_json({"action": "stop"})
+            assert socket.receive_json()["type"] == "capture_warning"
+            assert socket.receive_json()["state"] == "stopped"
+        assert server._INFERENCE_SLOT.locked()
+    finally:
+        release.set()
+        deadline = time.monotonic() + 2
+        while server._INFERENCE_SLOT.locked() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert not server._INFERENCE_SLOT.locked()

@@ -189,20 +189,34 @@ class LiveTranscriber:
             self.full_text = ""
             self.event_callback({"type": "cleared"})
 
-    def stop(self, *, wait_for_decoder: bool = False) -> None:
+    def stop(self, *, wait_for_decoder: bool = False) -> bool:
         self._stop_event.set()
         if self._process and self._process.poll() is None:
             self._process.terminate()
             try:
-                self._process.wait(timeout=2)
+                self._process.wait(timeout=0.75)
             except subprocess.TimeoutExpired:
                 self._process.kill()
                 self._process.wait()
         if self._reader_thread and self._reader_thread.is_alive():
-            self._reader_thread.join(timeout=2)
-        if self._worker_thread and self._worker_thread.is_alive():
-            self._worker_thread.join(timeout=None if wait_for_decoder else 4)
-        self.event_callback({"type": "status", "state": "stopped"})
+            self._reader_thread.join(timeout=0.25)
+        self.event_callback({"type": "status", "state": "draining"})
+        worker = self._worker_thread
+        if worker and worker.is_alive():
+            if wait_for_decoder:
+                worker.join(timeout=DECODE_STOP_GRACE_SEC)
+            if worker.is_alive():
+                with self._buf_lock:
+                    self._generation += 1
+                    self._speech_chunks.clear()
+                    self._buffered_samples = 0
+                    self._speech_detected = False
+                return False
+        return True
+
+    def wait_for_decoder(self) -> None:
+        if self._worker_thread:
+            self._worker_thread.join()
 
     def _reader_loop(self) -> None:
         assert self._process is not None and self._process.stdout is not None

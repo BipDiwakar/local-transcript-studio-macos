@@ -1,10 +1,12 @@
 import io
 import threading
+import time
 import wave
 
 import pytest
+from fastapi.testclient import TestClient
 
-from transcribe_local import cloud
+from transcribe_local import cloud, server
 
 
 @pytest.mark.parametrize(("status", "reply", "error"), [
@@ -146,3 +148,34 @@ def test_cancellation_keeps_completed_part_but_does_not_send_another(tmp_path, m
         cloud.transcribe_cloud(clip, key="sample", model=cloud.MODELS[0], language="en", prompt="",
                                progress=lambda *_: None, cancel=cancel, checkpoint=checkpoint)
     assert len(calls) == len(checkpoint) == 1
+
+
+def test_online_needs_explicit_consent_and_key_and_skips_local_inference(tmp_path, monkeypatch):
+    source = tmp_path / "audio.wav"
+    write_wave(source, 1)
+    media = server.UploadedMedia("demo", source, source.name, "wav", source.stat().st_size, 1, False, {})
+    monkeypatch.setattr(server, "_MEDIA_STORE", {media.media_id: media})
+    monkeypatch.setattr(server, "_JOBS", {})
+    monkeypatch.setattr(server, "_CLOUD_CHECKPOINTS", {})
+    monkeypatch.setattr(cloud, "get_key", lambda: None)
+    request = {"media_id": "demo", "mode": "online"}
+    assert server.TranscribeRequest(media_id="demo").mode == "offline"
+    with TestClient(server.app, base_url="http://127.0.0.1") as client:
+        assert client.post("/api/transcribe/start", json=request).status_code == 400
+        assert client.post("/api/transcribe/start", json={**request, "upload_consent": "true"}).status_code == 422
+        request["upload_consent"] = True
+        assert client.post("/api/transcribe/start", json=request).status_code == 400
+        monkeypatch.setattr(cloud, "get_key", lambda: "sample")
+        monkeypatch.setattr(server, "transcribe_audio", lambda *args, **kwargs: pytest.fail("Loaded a local model in Online"))
+        monkeypatch.setattr(cloud, "request_chunk", lambda *args, **kwargs: {"text": "Example caption."})
+        response = client.post("/api/transcribe/start", json=request)
+        assert response.status_code == 200
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = client.get("/api/transcribe/status/" + response.json()["job_id"]).json()
+            if status["status"] in {"completed", "failed"}:
+                break
+            time.sleep(0.01)
+        assert status["status"] == "completed", status["error"]
+        assert status["result"]["text"] == "Example caption."
+        assert status["result"]["engine_used"] == cloud.MODELS[0]

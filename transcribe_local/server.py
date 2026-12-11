@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import logging
 import math
 import shutil
@@ -18,7 +19,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, StrictBool, ValidationError
 from starlette.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -104,6 +105,7 @@ _TEMP_MEDIA = tempfile.TemporaryDirectory(prefix="local_transcript_studio_media-
 TEMP_MEDIA_ROOT = Path(_TEMP_MEDIA.name)
 _MEDIA_STORE: dict[str, UploadedMedia] = {}
 _JOBS: dict[str, TranscriptionJob] = {}
+_CLOUD_CHECKPOINTS: dict[tuple, dict[int, dict]] = {}
 _STATE_LOCK = threading.Lock()
 _PROJECTS_LOCK = threading.Lock()
 _VOCAB_LOCK = threading.Lock()
@@ -119,6 +121,9 @@ class TranscribeRequest(BaseModel):
     engine: str = "faster-whisper"
     key_terms: str = ""
     normalize: bool | None = None
+    mode: Literal["offline", "online"] = "offline"
+    cloud_model: str = cloud.MODELS[0]
+    upload_consent: StrictBool = False
 
 
 class SessionPayload(BaseModel):
@@ -230,8 +235,10 @@ def _update_cloud_key(key: str | None) -> dict[str, bool]:
     try:
         if key is None:
             cloud.remove_key()
+            _CLOUD_CHECKPOINTS.clear()
             return {"configured": False}
         cloud.save_key(key)
+        _CLOUD_CHECKPOINTS.clear()
         if not cloud.get_key():
             raise CloudError("Could not verify the saved Groq key. Try again.")
         return {"configured": True}
@@ -485,6 +492,7 @@ def api_clear_temp() -> dict[str, str]:
             media_ids = tuple(_MEDIA_STORE)
             _MEDIA_STORE.clear()
             _JOBS.clear()
+            _CLOUD_CHECKPOINTS.clear()
         for media_id in media_ids:
             shutil.rmtree(TEMP_MEDIA_ROOT / media_id, ignore_errors=True)
         clear_model_cache()
@@ -550,6 +558,7 @@ def bootstrap() -> dict[str, Any]:
             for model_id, label in LIVE_MODELS.items()
         ],
         "vocab_profiles": load_vocab_profiles(),
+        "cloud_models": list(cloud.MODELS),
         "max_file_mb": DEFAULT_MAX_FILE_MB,
     }
 
@@ -633,7 +642,9 @@ def stream_media_audio(media_id: str) -> FileResponse:
     )
 
 
-def _process_recording(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest) -> dict[str, Any]:
+def _process_recording(
+    job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest, *, cloud_key: str | None = None,
+) -> dict[str, Any]:
     preset = QUALITY_PRESETS[req.quality_label]
     normalize = bool(preset["normalize"]) if req.normalize is None else req.normalize
 
@@ -650,18 +661,34 @@ def _process_recording(job: TranscriptionJob, media: UploadedMedia, req: Transcr
         on_progress(0.04, "Extracting 16 kHz speech track")
         quiet = bool(media.audio_quality.get("needs_normalization", False))
         extract_audio(media.file_path, audio_wav, normalize=normalize, quiet_audio=quiet)
-        result = transcribe_audio(
-            audio_wav,
-            model_name=str(preset["model"]),
-            language_code=LANGUAGES[req.language_label],
-            engine=req.engine,
-            initial_prompt=build_initial_prompt(req.key_terms),
-            hotwords=build_hotwords(req.key_terms),
-            beam_size=int(preset["beam"]),
-            progress_callback=on_progress,
-            cancel_event=job.cancel_event,
-            duration_hint=media.duration_seconds,
-        )
+        if cloud_key is not None:
+            prompt = (build_hotwords(req.key_terms) or "")[:220]
+            cache_id = (
+                media.media_id, req.cloud_model, req.language_label, prompt, normalize,
+                hashlib.sha256(cloud_key.encode()).digest(),
+            )
+            previous = _CLOUD_CHECKPOINTS.get(cache_id, {})
+            _CLOUD_CHECKPOINTS.clear()
+            _CLOUD_CHECKPOINTS[cache_id] = previous
+            result = cloud.transcribe_cloud(
+                audio_wav, key=cloud_key, model=req.cloud_model, language=LANGUAGES[req.language_label],
+                prompt=prompt, progress=on_progress, cancel=job.cancel_event, checkpoint=previous,
+            )
+            if not job.cancel_event.is_set():
+                _CLOUD_CHECKPOINTS.clear()
+        else:
+            result = transcribe_audio(
+                audio_wav,
+                model_name=str(preset["model"]),
+                language_code=LANGUAGES[req.language_label],
+                engine=req.engine,
+                initial_prompt=build_initial_prompt(req.key_terms),
+                hotwords=build_hotwords(req.key_terms),
+                beam_size=int(preset["beam"]),
+                progress_callback=on_progress,
+                cancel_event=job.cancel_event,
+                duration_hint=media.duration_seconds,
+            )
 
     elapsed = round(time.perf_counter() - job.started_at, 2)
     return {
@@ -679,13 +706,16 @@ def _process_recording(job: TranscriptionJob, media: UploadedMedia, req: Transcr
     }
 
 
-def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest) -> None:
+def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest, cloud_key: str | None = None) -> None:
     status, stage = "completed", "Complete"
     result = None
     error = None
     try:
-        result = _process_recording(job, media, req)
-        invalidate_model_cache_scan()
+        if cloud_key is None:
+            result = _process_recording(job, media, req)
+            invalidate_model_cache_scan()
+        else:
+            result = _process_recording(job, media, req, cloud_key=cloud_key)
     except CancelledTranscriptionError:
         status, stage = "cancelled", "Cancelled"
     except Exception as exc:
@@ -697,8 +727,8 @@ def _run_job(job: TranscriptionJob, media: UploadedMedia, req: TranscribeRequest
         except Exception:
             _LOG.exception("Unable to clear the speech model cache")
         with _STATE_LOCK:
-            if status == "completed" and job.cancel_event.is_set():
-                status, stage = "cancelled", "Cancelled"
+            if job.cancel_event.is_set():
+                status, stage, error = "cancelled", "Cancelled", None
             if status == "completed":
                 job.result = result
                 job.progress = 1.0
@@ -717,17 +747,32 @@ def start_transcription(req: TranscribeRequest) -> dict[str, str]:
         raise HTTPException(status_code=400, detail=f"Unknown language: {req.language_label}")
     if req.engine not in ENGINES:
         raise HTTPException(status_code=400, detail=f"Unknown engine: {req.engine}")
+    if req.mode == "online":
+        if not req.upload_consent:
+            raise HTTPException(status_code=400, detail="Confirm sharing the audio and vocabulary with Groq first.")
+        if req.cloud_model not in cloud.MODELS:
+            raise HTTPException(status_code=400, detail="Choose a supported Groq model.")
 
     job = TranscriptionJob(job_id=uuid.uuid4().hex)
     with _STATE_LOCK:
         media = _MEDIA_STORE.get(req.media_id)
         if not media or not media.file_path.is_file():
             raise HTTPException(status_code=404, detail="Uploaded media not found. Please select the file again.")
+        if req.mode == "online" and (media.duration_seconds or 0) > cloud.MAX_RECORDING_SECONDS:
+            raise HTTPException(status_code=400, detail="Online mode accepts up to two hours. Choose Offline for longer files.")
         if not _INFERENCE_SLOT.acquire(blocking=False):
             raise HTTPException(status_code=409, detail="Another transcription is already running.")
         _JOBS[job.job_id] = job
     try:
-        threading.Thread(target=_run_job, args=(job, media, req), daemon=True).start()
+        cloud_key = None
+        if req.mode == "online":
+            try:
+                cloud_key = cloud.get_key()
+            except cloud.CloudError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            if not cloud_key:
+                raise HTTPException(status_code=400, detail="Add a Groq API key in Settings to use Online.")
+        threading.Thread(target=_run_job, args=(job, media, req, cloud_key), daemon=True).start()
     except BaseException:
         with _STATE_LOCK:
             _JOBS.pop(job.job_id, None)

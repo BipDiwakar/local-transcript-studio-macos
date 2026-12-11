@@ -2,8 +2,9 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
-from transcribe_local import cloud
+from transcribe_local import cloud, server
 
 
 def test_keychain_round_trip_with_different_adapter_calls(monkeypatch):
@@ -54,3 +55,21 @@ def test_invalid_key_does_not_open_keychain(monkeypatch):
     monkeypatch.setattr(cloud, "_keychain", lambda: pytest.fail("Opened Keychain for an invalid key"))
     with pytest.raises(cloud.CloudError, match="Enter a valid Groq API key"):
         cloud.save_key("not a key")
+
+
+def test_key_routes_recheck_saved_status_without_echoing_input(monkeypatch):
+    stored = []
+    monkeypatch.setattr(cloud, "get_key", lambda: stored[0] if stored else None)
+    monkeypatch.setattr(cloud, "save_key", stored.append)
+    monkeypatch.setattr(cloud, "remove_key", stored.clear)
+    with TestClient(server.app, base_url="http://127.0.0.1") as client:
+        assert client.get("/api/cloud/key").json() == {"configured": False}
+        invalid = client.post("/api/cloud/key", json={"key": ["do not echo this"]})
+        assert invalid.status_code == 400
+        assert "do not echo this" not in invalid.text
+        cross_origin = client.post("/api/cloud/key", json={"key": "fixture"}, headers={"Origin": "https://outside.invalid"})
+        assert cross_origin.status_code == 403
+        assert client.post("/api/cloud/key", json={"key": "fixture"}).json() == {"configured": True}
+        assert client.get("/api/cloud/key").json() == {"configured": True}
+        assert client.delete("/api/cloud/key").json() == {"configured": False}
+    assert not stored

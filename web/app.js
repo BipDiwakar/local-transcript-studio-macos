@@ -64,6 +64,7 @@
   });
 
   let collapseSidebar;
+  let refreshCloudKey;
 
   function wireSidebar() {
     const setCollapsed = (closed, moveFocus = true) => {
@@ -797,7 +798,10 @@
     }
     if (page === "library") loadProjects();
     if (page === "vocab") renderVocabulary();
-    if (page === "settings") loadStorage();
+    if (page === "settings") {
+      loadStorage();
+      refreshCloudKey();
+    }
     if (matchMedia("(max-width: 680px)").matches) {
       collapseSidebar();
       document.querySelector("#page-" + page + " h1")?.focus();
@@ -1253,6 +1257,43 @@
     });
   }
 
+  function wireCloudSettings() {
+    const form = $("cloud-settings-form");
+    const input = $("cloud-key");
+    const status = $("cloud-key-status");
+    const save = $("save-cloud-key");
+    const remove = $("remove-cloud-key");
+    let configured = false;
+    let busy = false;
+    const updateKey = async (options) => {
+      if (busy) return;
+      busy = true;
+      save.disabled = remove.disabled = true;
+      try {
+        ({ configured } = await api("/api/cloud/key", options));
+        if (options) input.value = "";
+        status.textContent = configured ? "Key saved in macOS Keychain." : "No Groq key saved yet.";
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        status.classList.toggle("is-configured", configured && status.textContent === "Key saved in macOS Keychain.");
+        save.disabled = false;
+        remove.disabled = !configured;
+        busy = false;
+      }
+    };
+    refreshCloudKey = () => updateKey();
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      updateKey(jsonPost({ key: input.value }));
+    });
+    remove.addEventListener("click", async () => {
+      if (await confirmModal("Remove the Groq key?", "Online transcription will be unavailable until you add another key.", "Remove Key")) {
+        updateKey({ method: "DELETE" });
+      }
+    });
+  }
+
   async function loadStorage() {
     const list = $("models-list");
     list.textContent = "Reading local storage…";
@@ -1361,6 +1402,7 @@
     wireLibrary();
     wireVocabulary();
     wirePreferences();
+    wireCloudSettings();
     wireFolderActions();
     wireUpload();
     showStage("intake");

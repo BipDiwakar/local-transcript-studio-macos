@@ -503,6 +503,21 @@
           </section>
           </div>
 
+          <form class="card settings-card" id="cloud-settings-form">
+            <h2>Groq connection</h2>
+            <p class="muted" id="cloud-key-plan">Use a key from a Groq Free-plan account to avoid charges.</p>
+            <p class="cloud-key-status" id="cloud-key-status" role="status">Checking Keychain…</p>
+            <div class="field">
+              <label for="cloud-key">API Key</label>
+              <input type="password" id="cloud-key" aria-describedby="cloud-key-plan cloud-key-status"
+                placeholder="gsk_…" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="184" required />
+            </div>
+            <div class="settings-actions">
+              <button type="button" class="btn btn-ghost" id="remove-cloud-key" disabled>Remove Key</button>
+              <button type="submit" class="btn btn-primary" id="save-cloud-key">Save to Keychain</button>
+            </div>
+          </form>
+
           <div class="card models-card">
             <h2>Downloaded Speech Models</h2>
             <div id="models-list" class="models-list"></div>

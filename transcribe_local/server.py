@@ -22,6 +22,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import cloud
 from .config import DEFAULT_MAX_FILE_MB, ENGINES, LANGUAGES, LIVE_MODELS, QUALITY_PRESETS
 from .exporters import docx_bytes, pdf_bytes, srt_bytes, txt_bytes, vtt_bytes
 from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings, timestamped_text
@@ -213,6 +214,48 @@ async def check_request_origin(request: Request, call_next):
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/cloud/key")
+def api_cloud_key() -> dict[str, bool]:
+    try:
+        return {"configured": bool(cloud.get_key())}
+    except cloud.CloudError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def _update_cloud_key(key: str | None) -> dict[str, bool]:
+    if not _INFERENCE_SLOT.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Stop transcription before changing the Groq key.")
+    try:
+        if key is None:
+            cloud.remove_key()
+            return {"configured": False}
+        cloud.save_key(key)
+        if not cloud.get_key():
+            raise CloudError("Could not verify the saved Groq key. Try again.")
+        return {"configured": True}
+    except cloud.CloudError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        _INFERENCE_SLOT.release()
+
+
+@app.post("/api/cloud/key")
+async def api_save_cloud_key(request: Request) -> dict[str, bool]:
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = None
+    key = payload.get("key") if isinstance(payload, dict) else None
+    if not isinstance(key, str):
+        raise HTTPException(status_code=400, detail="Enter a valid Groq API key.")
+    return await asyncio.to_thread(_update_cloud_key, key.strip())
+
+
+@app.delete("/api/cloud/key")
+def api_remove_cloud_key() -> dict[str, bool]:
+    return _update_cloud_key(None)
 
 
 @app.post("/api/session")

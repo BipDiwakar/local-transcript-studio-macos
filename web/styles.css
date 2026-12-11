@@ -46,6 +46,14 @@ body {
   overflow-wrap: anywhere;
 }
 
+.mode-detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 0.875rem;
+}
+
 .cloud-key-status.is-configured {
   color: var(--success);
 }

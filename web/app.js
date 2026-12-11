@@ -6,6 +6,7 @@
   });
 
   const state = {
+    fileMode: "offline", confirmingUpload: false,
     projects: [], liveSocket: null, liveState: "idle", liveSegments: [], liveText: "",
     stage: "intake", media: null, uploading: false, bootstrap: null, activeJobId: null,
     session: emptySession(), lastRunInfo: "",
@@ -206,7 +207,7 @@
     const ramText = preset.ram_warning
       ? ` · <span class="is-warn">Heavy on 8 GB RAM</span>`
       : "";
-    hint.innerHTML = `${preset.model} model · ${cacheText}${ramText}`;
+    hint.innerHTML = state.fileMode === "online" ? "No local model download" : `${preset.model} model · ${cacheText}${ramText}`;
     $("tx-normalize").checked = Boolean(preset.normalize);
   }
 
@@ -221,6 +222,9 @@
     }));
     fillSelect($("tx-language"), options(data.languages), data.session?.selected_language_label || settings.language_label);
     fillSelect($("tx-quality"), options(data.presets.map((preset) => preset.label)), settings.quality_label);
+    fillSelect($("tx-cloud-model"), (data.cloud_models || []).map((value) => ({
+      value, label: value.endsWith("-turbo") ? "Large v3 Turbo" : "Large v3",
+    })));
     fillSelect($("tx-engine"), engines, engines.find((engine) => engine.value === settings.engine && !engine.disabled)?.value || "faster-whisper");
     fillSelect($("tx-vocab-profile"), [{ value: "", label: "None selected…" }, ...options(Object.keys(data.vocab_profiles || {}))], "");
     $("tx-key-terms").value = data.session?.key_terms || "";
@@ -228,6 +232,23 @@
   }
 
   function wireSettings() {
+    const selectMode = (mode) => {
+      state.fileMode = mode;
+      const online = mode === "online";
+      for (const id of ["offline-quality", "offline-engine"]) $(id).hidden = online;
+      for (const id of ["online-quality", "online-detail"]) $(id).hidden = !online;
+      for (const item of ["offline", "online"]) {
+        $("mode-" + item).classList.toggle("is-active", item === mode);
+        $("mode-" + item).setAttribute("aria-pressed", item === mode);
+      }
+      updatePresetHint();
+    };
+    $("mode-offline").addEventListener("click", () => selectMode("offline"));
+    $("mode-online").addEventListener("click", () => selectMode("online"));
+    $("cloud-settings-btn").addEventListener("click", () => {
+      switchPage("settings");
+      $("cloud-key").focus();
+    });
     $("tx-quality").addEventListener("change", updatePresetHint);
     $("tx-engine").addEventListener("change", updatePresetHint);
     $("tx-vocab-profile").addEventListener("change", (event) => {
@@ -240,7 +261,7 @@
   }
 
   async function startTranscription(overrides = {}) {
-    if (!state.media || state.stage === "processing" || !state.bootstrap) return;
+    if (!state.media || state.uploading || state.confirmingUpload || state.stage === "processing" || !state.bootstrap) return;
     const returnStage = state.stage;
     const options = {
       media_id: state.media.media_id,
@@ -249,8 +270,32 @@
       engine: $("tx-engine").value,
       key_terms: $("tx-key-terms").value,
       normalize: $("tx-normalize").checked,
+      mode: state.fileMode,
+      cloud_model: $("tx-cloud-model").value,
       ...overrides,
     };
+    if (options.mode === "online") {
+      state.confirmingUpload = true;
+      try {
+        const { configured } = await api("/api/cloud/key");
+        if (!configured) {
+          showToast("Add a Groq API key in Settings to use Online.", { isError: true });
+          $("cloud-settings-btn").focus();
+          return;
+        }
+        options.upload_consent = await confirmModal(
+          "Send audio to Groq?",
+          "Groq will receive this recording’s extracted audio and any key terms. Check that you can share it and that your key is on the Free plan. Studio cannot verify your plan.",
+          "Send to Groq"
+        );
+        if (!options.upload_consent || state.media?.media_id !== options.media_id) return;
+      } catch (error) {
+        showToast(error.message, { isError: true });
+        return;
+      } finally {
+        state.confirmingUpload = false;
+      }
+    }
     $("processing-file-label").textContent = "Transcribing " + state.media.name;
     $("cancel-tx-btn").disabled = true;
     setProgress({ progress: 0, stage: "Preparing audio" });
@@ -599,7 +644,7 @@
     });
     $("retry-high-btn").addEventListener("click", () => {
       hideTools();
-      startTranscription({ quality_label: "High Accuracy" });
+      startTranscription({ mode: "offline", quality_label: "High Accuracy" });
     });
 
     const input = $("find-input");

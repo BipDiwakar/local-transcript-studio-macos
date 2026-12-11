@@ -1,6 +1,6 @@
 # Local Transcript Studio
 
-Local Transcript Studio is a Mac app for turning recordings into editable transcripts without uploading them to a service. Whisper models are downloaded on first use; transcription runs locally after that.
+Local Transcript Studio is a Mac app for turning recordings into editable transcripts. Offline is the default: Whisper models are downloaded once, and recordings stay on your Mac. [Online is optional](docs/processing-modes.md) and uses your own Groq API key instead of loading local speech models.
 
 Studio runs as a Mac window or in a browser on the same machine. It handles file transcription, editing, exports, and Live captions, with a project library, vocabulary profiles, and storage settings. Build the Mac app from source; this repository does not ship a downloadable installer. See the [changelog](CHANGELOG.md) for the release scope.
 

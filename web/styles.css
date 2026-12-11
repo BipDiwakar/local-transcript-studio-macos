@@ -46,14 +46,6 @@ body {
   overflow-wrap: anywhere;
 }
 
-.mode-detail {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  font-size: 0.875rem;
-}
-
 .cloud-key-status.is-configured {
   color: var(--success);
 }
@@ -1668,4 +1660,29 @@ dialog::backdrop {
     transition-duration: 0s;
     animation-duration: 0s;
   }
+}
+.mode-detail,
+.live-translation-controls,
+.live-track-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.mode-detail,
+.live-translation-controls {
+  font-size: 0.875rem;
+}
+
+.live-translation-controls {
+  min-height: 36px;
+}
+
+.live-track-toolbar {
+  margin-bottom: 16px;
+}
+
+.live-track-toolbar p {
+  margin: 0;
 }

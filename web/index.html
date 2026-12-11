@@ -10,7 +10,7 @@
 <body>
   <main class="startup-screen" id="startup-screen" aria-labelledby="startup-title">
     <h1 id="startup-title">Open the Mac app</h1>
-    <p class="muted" id="startup-detail">This is a source file. Open Transcript Studio from Applications to use Studio.</p>
+    <p class="muted" id="startup-detail">This is a source file. Open Transcript Studio from Applications to use Studio and save a Groq key.</p>
   </main>
   <div class="app-shell" id="app-shell" hidden>
     <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
@@ -148,6 +148,10 @@
                 </div>
               </div>
 
+              <div class="field" id="offline-engine">
+                <label for="tx-engine">Processing Engine</label>
+                <select id="tx-engine" name="engine"></select>
+              </div>
               <div class="preset-hint" id="preset-hint"></div>
               <div class="mode-detail" id="online-detail" hidden>
                 <span>Groq receives the extracted audio and any key terms you add.</span>
@@ -157,17 +161,11 @@
               <details class="accordion" id="vocab-accordion">
                 <summary>Advanced options &amp; custom vocabulary</summary>
                 <div class="accordion-body">
-                  <div class="form-row-2">
-                    <div class="field" id="offline-engine">
-                      <label for="tx-engine">Processing Engine</label>
-                      <select id="tx-engine" name="engine"></select>
-                    </div>
-                    <div class="field">
-                      <label for="tx-vocab-profile">Vocabulary Profile</label>
-                      <select id="tx-vocab-profile">
-                        <option value="">None selected…</option>
-                      </select>
-                    </div>
+                  <div class="field">
+                    <label for="tx-vocab-profile">Vocabulary Profile</label>
+                    <select id="tx-vocab-profile">
+                      <option value="">None selected…</option>
+                    </select>
                   </div>
                   <div class="field">
                     <label for="tx-key-terms">Key terms, names &amp; acronyms</label>
@@ -375,6 +373,15 @@
               </div>
             </div>
 
+            <div class="live-translation-controls">
+              <label class="checkbox-row" for="live-translate">
+                <input type="checkbox" id="live-translate" />
+                <span>Translate locally</span>
+              </label>
+              <span class="muted" id="live-translate-detail" role="status"></span>
+              <button type="button" class="btn btn-secondary btn-sm" id="live-pack-btn" hidden>Download Pack</button>
+            </div>
+
             <div class="live-transport">
               <div class="transport-btns">
                 <button type="button" class="btn btn-primary" id="live-start-btn">Start Listening</button>
@@ -396,11 +403,24 @@
           </div>
 
           <div class="live-canvas card scroller" id="live-canvas">
+            <div class="live-track-toolbar" id="live-track-toolbar" hidden>
+              <div class="segmented" role="group" aria-label="Caption track">
+                <button type="button" class="seg-btn is-active" id="live-track-original" aria-pressed="true">Original</button>
+                <button type="button" class="seg-btn" id="live-track-translated" aria-pressed="false">Translation</button>
+              </div>
+              <p class="muted" id="live-translate-warning" role="status" hidden></p>
+            </div>
+            <div id="live-original-track">
             <div class="live-confirmed" id="live-confirmed"></div>
             <div class="live-partial" id="live-partial" hidden></div>
             <div class="live-idle-prompt" id="live-empty">
               <strong>Ready when you are</strong>
               <span class="muted">Click Start Listening to transcribe speech locally in real time.</span>
+            </div>
+            </div>
+            <div id="live-translated-track" hidden>
+              <div class="live-confirmed" id="live-translation-text"></div>
+              <p class="muted" id="live-translation-empty">Waiting for confirmed speech.</p>
             </div>
           </div>
         </div>

@@ -6,8 +6,9 @@
   });
 
   const state = {
-    fileMode: "offline", confirmingUpload: false,
     projects: [], liveSocket: null, liveState: "idle", liveSegments: [], liveText: "",
+    liveTrack: "original", liveTranslationSegments: [], liveTranslationTarget: "", packDownloading: false,
+    fileMode: "offline", confirmingUpload: false,
     stage: "intake", media: null, uploading: false, bootstrap: null, activeJobId: null,
     session: emptySession(), lastRunInfo: "",
     autosaveTimer: null, pendingSave: Promise.resolve(),
@@ -847,6 +848,7 @@
       loadStorage();
       refreshCloudKey();
     }
+    if (page === "live") updateLiveTranslationControl();
     if (matchMedia("(max-width: 680px)").matches) {
       collapseSidebar();
       document.querySelector("#page-" + page + " h1")?.focus();
@@ -857,15 +859,18 @@
     state.liveState = status;
     const active = status !== "idle";
     $("live-status-text").textContent = {
-      idle: "Idle", starting: "Connecting…", listening: "Listening", paused: "Paused", stopping: "Finishing…",
+      idle: "Idle", starting: "Opening microphone…", listening: "Listening", paused: "Paused",
+      stopping: "Stopping…", draining: "Mic off · finishing captions…",
     }[status];
     $("live-status-dot").classList.toggle("is-listening", status === "listening");
     $("live-status-dot").classList.toggle("is-paused", status === "paused");
-    $("live-start-btn").disabled = active || !state.bootstrap;
-    $("live-stop-btn").disabled = !["listening", "paused"].includes(status);
-    $("live-pause-btn").disabled = $("live-stop-btn").disabled;
+    $("live-start-btn").disabled = active || Boolean(state.liveSocket) || !state.bootstrap;
+    $("live-stop-btn").disabled = !["starting", "listening", "paused"].includes(status);
+    $("live-pause-btn").disabled = !["listening", "paused"].includes(status);
+    $("live-clear-btn").disabled = ["starting", "stopping", "draining"].includes(status);
     $("live-pause-btn").textContent = status === "paused" ? "Resume" : "Pause";
     for (const id of ["live-device", "live-language", "live-model", "live-engine"]) $(id).disabled = active;
+    updateLiveTranslationControl();
     if (!active) $("live-vu-fill").style.width = "0%";
   }
 
@@ -873,16 +878,65 @@
     $("live-export-actions").hidden = true;
     state.liveSegments = [];
     state.liveText = "";
+    state.liveTranslationSegments = [];
+    $("live-translation-text").replaceChildren();
+    $("live-translation-empty").hidden = false;
+    $("live-translate-warning").hidden = true;
     $("live-confirmed").replaceChildren();
     $("live-partial").hidden = true;
     $("live-empty").hidden = false;
     $("live-timer").textContent = "00:00";
   }
 
+  function liveSourceLanguage() {
+    return { English: "en", Portuguese: "pt" }[$("live-language").value];
+  }
+
+  function updateLiveTranslationControl() {
+    const source = liveSourceLanguage();
+    const info = state.bootstrap?.live_translation;
+    const checkbox = $("live-translate");
+    const installed = Boolean(info?.installed?.[source]);
+    checkbox.disabled = Boolean(state.liveSocket) || !info?.runtime || !installed;
+    if (!installed && !state.liveSocket) checkbox.checked = false;
+    $("live-pack-btn").hidden = !info?.runtime || !source || installed;
+    $("live-pack-btn").disabled = Boolean(state.liveSocket) || state.packDownloading;
+    $("live-pack-btn").textContent = source === "pt" ? "Download Pack (69 MB)" : "Download Pack (66 MB)";
+    $("live-translate-detail").textContent = !info ? "" : !source ? "Choose English or Portuguese."
+      : !info.runtime ? "Optional Live translation setup required."
+      : state.packDownloading ? "Downloading translation pack…"
+      : (source === "pt" ? "Portuguese → English" : "English → Portuguese");
+  }
+
+  function activeLiveTrack() {
+    const translated = state.liveTrack === "translated";
+    return {
+      text: translated ? state.liveTranslationSegments.map((segment) => segment.text).join("\n\n") : state.liveText,
+      segments: [...(translated ? state.liveTranslationSegments : state.liveSegments)],
+      language: translated ? state.liveTranslationTarget : state.liveLanguage,
+    };
+  }
+
+  function selectLiveTrack(track) {
+    state.liveTrack = track;
+    for (const item of ["original", "translated"]) {
+      $("live-" + item + "-track").hidden = item !== track;
+      $("live-track-" + item).classList.toggle("is-active", item === track);
+      $("live-track-" + item).setAttribute("aria-pressed", item === track);
+    }
+    updateLiveActions();
+  }
+
+  function updateLiveActions() {
+    $("live-export-actions").hidden = state.liveTrack === "translated"
+      ? !state.liveTranslationSegments.length : !state.liveText.trim();
+  }
+
   function connectLive() {
     if (state.liveSocket || !state.bootstrap) return;
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(protocol + "//" + location.host + "/api/live");
+    const translating = $("live-translate").checked;
     state.liveSocket = socket;
     liveStatus("starting");
     socket.onopen = () => socket.send(JSON.stringify({
@@ -892,19 +946,25 @@
       model_name: $("live-model").value,
       engine: $("live-engine").value,
       key_terms: $("tx-key-terms").value,
+      translate: translating,
     }));
     socket.onmessage = (event) => {
       if (state.liveSocket !== socket) return;
       const message = JSON.parse(event.data);
       if (message.type === "status") {
+        if (state.liveState === "stopping" && ["listening", "paused"].includes(message.state)) return;
         if (state.liveState === "starting" && message.state === "listening") {
           resetLiveCaptions();
           state.liveLanguage = $("live-language").value;
+          state.liveTranslationTarget = state.liveLanguage === "Portuguese" ? "English" : "Portuguese";
+          $("live-track-toolbar").hidden = !translating;
+          selectLiveTrack("original");
         }
         liveStatus(message.state === "stopped" ? "idle" : message.state);
       } else if (message.type === "level") {
         $("live-vu-fill").style.width = Math.round((message.level || 0) * 100) + "%";
         $("live-timer").textContent = formatTime(message.elapsed);
+        return;
       } else if (message.type === "partial") {
         $("live-partial").textContent = message.text;
         $("live-partial").hidden = !message.text;
@@ -912,15 +972,24 @@
       } else if (message.type === "committed") {
         state.liveSegments.push(message.segment);
         state.liveText = message.full_text;
-        const paragraphs = state.liveText.split("\n\n").map((text) => {
-          const paragraph = document.createElement("p");
-          paragraph.textContent = text;
-          return paragraph;
-        });
-        $("live-confirmed").replaceChildren(...paragraphs);
+        const paragraph = document.createElement("p");
+        paragraph.textContent = message.segment.text;
+        $("live-confirmed").append(paragraph);
         $("live-empty").hidden = true;
         $("live-partial").hidden = true;
-        $("live-export-actions").hidden = !state.liveText.trim();
+        updateLiveActions();
+      } else if (message.type === "translated") {
+        state.liveTranslationSegments.push(message.segment);
+        const caption = document.createElement("p");
+        caption.textContent = message.segment.text;
+        $("live-translation-text").append(caption);
+        $("live-translation-empty").hidden = true;
+        updateLiveActions();
+      } else if (message.type === "translation_warning") {
+        $("live-translate-warning").textContent = message.message;
+        $("live-translate-warning").hidden = false;
+      } else if (message.type === "capture_warning") {
+        showToast(message.message, { isError: true });
       } else if (message.type === "cleared") {
         resetLiveCaptions();
       } else if (message.type === "error") {
@@ -940,18 +1009,49 @@
   function wireLive() {
     $("live-start-btn").addEventListener("click", connectLive);
     $("live-stop-btn").addEventListener("click", () => {
-      if (state.liveSocket?.readyState !== WebSocket.OPEN) return;
+      const socket = state.liveSocket;
+      if (socket?.readyState === WebSocket.CONNECTING) {
+        socket.close();
+        return;
+      }
+      if (socket?.readyState !== WebSocket.OPEN) return;
       liveStatus("stopping");
-      state.liveSocket.send(JSON.stringify({ action: "stop" }));
+      socket.send(JSON.stringify({ action: "stop" }));
+      setTimeout(() => {
+        if (state.liveSocket !== socket || !["stopping", "draining"].includes(state.liveState)) return;
+        state.liveSocket = null;
+        socket.close();
+        liveStatus("idle");
+        showToast("Live did not confirm Stop. Completed captions are kept.", { isError: true });
+      }, 7500);
     });
     $("goto-live-btn").addEventListener("click", () => switchPage("live"));
     $("live-pause-btn").addEventListener("click", () => liveCommand(state.liveState === "paused" ? "resume" : "pause"));
+    $("live-language").addEventListener("change", updateLiveTranslationControl);
+    $("live-track-original").addEventListener("click", () => selectLiveTrack("original"));
+    $("live-track-translated").addEventListener("click", () => selectLiveTrack("translated"));
+    $("live-pack-btn").addEventListener("click", async () => {
+      const source = liveSourceLanguage();
+      if (!source || state.packDownloading || state.liveSocket) return;
+      state.packDownloading = true;
+      updateLiveTranslationControl();
+      try {
+        state.bootstrap.live_translation = await api("/api/live/translation/download", jsonPost({ source }));
+        if (source === liveSourceLanguage()) $("live-translate").checked = true;
+        showToast("Translation pack ready");
+      } catch (error) {
+        showToast(error.message, { isError: true });
+      } finally {
+        state.packDownloading = false;
+        updateLiveTranslationControl();
+      }
+    });
     $("live-clear-btn").addEventListener("click", () => {
       if (state.liveSocket?.readyState === WebSocket.OPEN) liveCommand("clear");
       else resetLiveCaptions();
     });
     $("live-to-editor-btn").addEventListener("click", async () => {
-      if (!state.liveText.trim()) return;
+      if (!activeLiveTrack().text.trim()) return;
       if (state.session.transcript_text.trim() && !await confirmModal(
         "Replace current draft?", "Save the current draft as a project to keep it.", "Replace Draft"
       )) return;
@@ -964,9 +1064,11 @@
   function loadLiveOptions(data) {
     fillSelect($("live-language"), data.languages.map((label) => ({ value: label, label })), data.settings.language_label);
     fillSelect($("live-model"), data.live_models.map((model) => ({ value: model.id, label: model.label })), data.settings.live_model);
-    fillSelect($("live-engine"), data.engines.map((engine) => ({
+    const liveEngines = data.engines.map((engine) => ({
       value: engine.id, label: engine.label, disabled: !engine.available,
-    })), data.settings.engine);
+    }));
+    fillSelect($("live-engine"), liveEngines,
+      liveEngines.find((engine) => engine.value === data.settings.engine && !engine.disabled)?.value || "faster-whisper");
     fillSelect($("live-device"), [{ value: "0", label: "Default microphone" }], "0");
     api("/api/devices").then(({ audio_devices }) => {
       if (audio_devices.length) {
@@ -986,15 +1088,16 @@
   }
 
   function acceptLiveDraft() {
-    if (!state.liveText.trim() || state.stage === "processing") return false;
+    const clip = activeLiveTrack();
+    if (!clip.text.trim() || state.stage === "processing") return false;
     state.media = null;
     state.lastRunInfo = "";
     state.session = {
       ...emptySession(),
       source_filename: "Live Microphone",
-      selected_language_label: state.liveLanguage,
-      transcript_text: state.liveText,
-      segments: [...state.liveSegments],
+      selected_language_label: clip.language,
+      transcript_text: clip.text,
+      segments: clip.segments,
     };
     renderFile();
     $("tx-key-terms").value = state.session.key_terms;
@@ -1004,12 +1107,13 @@
   }
 
   async function saveLiveProject() {
+    const track = activeLiveTrack();
     const clip = {
       name: "",
       source_filename: "Live Microphone",
-      selected_language_label: state.liveLanguage,
-      transcript_text: state.liveText,
-      segments: [...state.liveSegments],
+      selected_language_label: track.language,
+      transcript_text: track.text,
+      segments: track.segments,
     };
     if (!clip.transcript_text.trim()) return;
     clip.name = await promptModal("Save Live Transcript", "Project name", "Live transcript");

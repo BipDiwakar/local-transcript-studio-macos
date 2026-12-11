@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+import select
 import subprocess
 import threading
 import time
@@ -18,6 +20,8 @@ from .transcription import build_hotwords, build_initial_prompt, get_model, is_m
 SAMPLE_RATE = 16000
 CHUNK_MS = 100
 CHUNK_SAMPLES = SAMPLE_RATE * CHUNK_MS // 1000  # 1600 samples = 3200 bytes
+VAD_FRAME_SAMPLES = SAMPLE_RATE // 50
+MIC_FRAME_TIMEOUT_SEC = 7.0
 SILENCE_COMMIT_SEC = 1.1
 PARTIAL_INTERVAL_SEC = 1.2
 MAX_WINDOW_SEC = 18.0
@@ -110,7 +114,7 @@ class LiveTranscriber:
         self._buffered_samples = 0
         self._speech_detected = False
         self._silence_elapsed = 0.0
-        self._noise_floor = 0.004
+        self._noise_floor = 0.002
         self._buffer_start_time = 0.0
         self._session_elapsed = 0.0
         self._last_partial_at = 0.0
@@ -128,6 +132,8 @@ class LiveTranscriber:
         self._stop_event.clear()
         self._pause_event.clear()
 
+        if self.engine == "mlx-whisper" and not is_mlx_available():
+            raise RuntimeError("Optional Apple Silicon acceleration is not ready.")
         ffmpeg = find_media_binary("ffmpeg")
         cmd = [
             ffmpeg,
@@ -151,7 +157,6 @@ class LiveTranscriber:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        self.event_callback({"type": "status", "state": "listening", "engine": self.engine, "model": self.model_name})
         self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
         self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self._reader_thread.start()
@@ -194,31 +199,37 @@ class LiveTranscriber:
 
     def _reader_loop(self) -> None:
         assert self._process is not None and self._process.stdout is not None
+        fd = self._process.stdout.fileno()
         chunk_bytes = CHUNK_SAMPLES * 2
+        pending = bytearray()
+        last_data = time.monotonic()
+        ready = False
         while not self._stop_event.is_set():
-            raw = self._process.stdout.read(chunk_bytes)
-            if not raw:
-                if self._process.poll() is not None:
-                    err = ""
-                    if self._process.stderr:
-                        try:
-                            err = self._process.stderr.read().decode("utf-8", errors="ignore").strip()
-                        except Exception:
-                            pass
-                    if not self._stop_event.is_set():
-                        self.event_callback(
-                            {
-                                "type": "error",
-                                "message": err or "Audio input stream ended. Check microphone permissions in macOS Settings.",
-                            }
-                        )
+            if not select.select([fd], [], [], 0.25)[0]:
+                if time.monotonic() - last_data < MIC_FRAME_TIMEOUT_SEC:
+                    continue
+                if not self._stop_event.is_set():
+                    self.event_callback({"type": "error", "message": "No microphone audio arrived. Check the selected input and microphone permissions."})
                     self._stop_event.set()
-                break
-            if self._pause_event.is_set():
+                return
+            raw = os.read(fd, chunk_bytes - len(pending))
+            if not raw:
+                if not self._stop_event.is_set():
+                    self.event_callback({"type": "error", "message": "Microphone input ended. Check your selected input and permissions."})
+                    self._stop_event.set()
+                return
+            last_data = time.monotonic()
+            pending.extend(raw)
+            if len(pending) < chunk_bytes:
                 continue
-            self.ingest_pcm_bytes(raw)
+            if not ready and not self._stop_event.is_set():
+                self.event_callback({"type": "status", "state": "listening", "engine": self.engine, "model": self.model_name})
+                ready = True
+            if not self._stop_event.is_set() and not self._pause_event.is_set():
+                self.ingest_pcm_bytes(pending)
+            pending.clear()
 
-    def ingest_pcm_bytes(self, raw: bytes) -> float:
+    def ingest_pcm_bytes(self, raw: bytes | bytearray) -> float:
         """Convert int16 PCM bytes to float32, update VAD/silence counters, and emit audio level."""
         pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
         if pcm.size == 0:
@@ -226,8 +237,10 @@ class LiveTranscriber:
 
         chunk_sec = pcm.size / SAMPLE_RATE
         rms = float(np.sqrt(np.mean(pcm * pcm)))
-        threshold = max(0.009, self._noise_floor * 2.3)
-        is_speech = rms >= threshold
+        threshold = max(0.004, min(0.016, self._noise_floor * 2.0))
+        frames = pcm[: pcm.size // VAD_FRAME_SAMPLES * VAD_FRAME_SAMPLES].reshape(-1, VAD_FRAME_SAMPLES)
+        voiced_frames = np.count_nonzero(np.mean(frames * frames, axis=1) >= (threshold * 1.15) ** 2)
+        is_speech = rms >= threshold or voiced_frames >= 2
 
         if not is_speech:
             self._noise_floor = 0.94 * self._noise_floor + 0.06 * min(rms, 0.03)
@@ -255,6 +268,7 @@ class LiveTranscriber:
                     dropped = self._speech_chunks.popleft()
                     self._buffered_samples -= dropped.size
                     self._buffer_start_time += dropped.size / SAMPLE_RATE
+
 
         norm_level = min(1.0, rms * 6.0)
         self.event_callback(
@@ -303,9 +317,11 @@ class LiveTranscriber:
             return np.concatenate(list(self._speech_chunks)), self._generation
 
     def _decode_samples(self, samples: np.ndarray, *, beam_size: int) -> tuple[str, str | None]:
-        tail_prompt = self.full_text[-180:].strip()
-        base_prompt = build_initial_prompt(self.key_terms)
-        combined_prompt = " ".join(part for part in (base_prompt, tail_prompt) if part) or None
+        prompt = build_initial_prompt(self.key_terms)
+        rms = float(np.sqrt(np.mean(samples * samples)))
+        peak = float(np.max(np.abs(samples)))
+        if rms and peak:
+            samples = samples * max(1.0, min(5.0, 0.055 / rms, 0.9 / peak))
 
         if self.engine == "mlx-whisper":
             import mlx_whisper  # type: ignore
@@ -313,9 +329,9 @@ class LiveTranscriber:
             repo = MLX_MODEL_REPOS.get(self.model_name, f"mlx-community/whisper-{self.model_name}-mlx")
             kwargs: dict[str, Any] = {
                 "path_or_hf_repo": repo,
-                "temperature": (0.0, 0.2),
+                "temperature": 0.0,
                 "condition_on_previous_text": False,
-                "initial_prompt": combined_prompt,
+                "initial_prompt": prompt,
                 "verbose": False,
             }
             if self.language_code:
@@ -329,12 +345,12 @@ class LiveTranscriber:
             language=self.language_code,
             beam_size=beam_size,
             best_of=beam_size,
-            initial_prompt=combined_prompt,
+            initial_prompt=prompt,
             hotwords=build_hotwords(self.key_terms),
             condition_on_previous_text=False,
-            temperature=(0.0, 0.2),
-            vad_filter=True,
-            vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 350, "speech_pad_ms": 200},
+            temperature=0.0,
+            # Live already selects speech windows. A second VAD rejected quiet mic playback.
+            vad_filter=False,
         )
         text = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
         return text, getattr(info, "language", None)

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
 import threading
+from types import SimpleNamespace
 
 import numpy as np
 
+from transcribe_local import live
 from transcribe_local.live import LiveTranscriber, SAMPLE_RATE, deduplicate_overlap, split_buffer_at_low_energy
 
 
@@ -76,3 +79,35 @@ def test_live_transcriber_ingest_pcm_tracks_speech_and_silence():
         lt.ingest_pcm_bytes(silence_pcm)
     assert lt._silence_elapsed >= 1.1
     assert any(e["type"] == "level" for e in events)
+
+
+def test_microphone_reports_listening_only_after_pcm_arrives():
+    events = []
+    transcriber = LiveTranscriber(event_callback=events.append)
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb", buffering=0) as mic:
+        transcriber._process = SimpleNamespace(stdout=source)
+        worker = threading.Thread(target=transcriber._reader_loop, daemon=True)
+        worker.start()
+        assert not events
+        mic.write(bytes(live.CHUNK_SAMPLES * 2))
+        mic.close()
+        worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert [event["type"] for event in events] == ["status", "level", "error"]
+    assert events[0]["state"] == "listening"
+
+
+def test_microphone_with_no_audio_exits_with_actionable_error(monkeypatch):
+    events = []
+    transcriber = LiveTranscriber(event_callback=events.append)
+    monkeypatch.setattr(live, "MIC_FRAME_TIMEOUT_SEC", 0.05)
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb") as _mic:
+        transcriber._process = SimpleNamespace(stdout=source)
+        worker = threading.Thread(target=transcriber._reader_loop, daemon=True)
+        worker.start()
+        worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert transcriber._stop_event.is_set()
+    assert events[0]["type"] == "error" and "No microphone audio" in events[0]["message"]

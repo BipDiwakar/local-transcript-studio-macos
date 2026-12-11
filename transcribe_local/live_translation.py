@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import urllib.request
@@ -25,6 +26,7 @@ def runtime_available() -> bool:
 class LocalTranslator:
     def __init__(self, root: Path):
         self.root = Path(root)
+        self._model = None
 
     def _name(self, language):
         if language not in _PACKAGES:
@@ -77,3 +79,24 @@ class LocalTranslator:
                 if final.exists():
                     raise RuntimeError('An incomplete translation pack exists. Move it out of the translation-models folder and retry.')
                 os.rename(target, final)
+
+    def translate(self, text: str, language: str) -> str:
+        name = self._name(language)
+        path = self._installed_path(language)
+        if path is None:
+            raise RuntimeError('Translation model is not installed')
+        if self._model is None or self._model[0] != name:
+            import ctranslate2
+            import sentencepiece
+            tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path / 'sentencepiece.model'))
+            model = ctranslate2.Translator(str(path / 'model'), device='cpu', compute_type='int8', inter_threads=1, intra_threads=2)
+            self._model = (name, tokenizer, model)
+        _, tokenizer, model = self._model
+        sentences = re.split(r'(?<=[.!?])\s+', text.strip())
+        batches = [tokenizer.encode(sentence, out_type=str) for sentence in sentences if sentence]
+        if any(len(tokens) > 512 for tokens in batches):
+            raise ValueError('Translation text exceeds 512 tokens per sentence')
+        if not batches:
+            return ''
+        results = model.translate_batch(batches, beam_size=4, length_penalty=0.2, max_decoding_length=640)
+        return ' '.join(tokenizer.decode(result.hypotheses[0]).replace('\u2581', ' ').strip() for result in results)

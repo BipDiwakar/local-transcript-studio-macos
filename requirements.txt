@@ -7,8 +7,3 @@ av>=14,<18
 python-docx>=1.1,<2
 reportlab>=4.2,<5
 pywebview>=5.4,<6
-mlx>=0.11; sys_platform == "darwin" and platform_machine == "arm64"
-numba>=0.60; sys_platform == "darwin" and platform_machine == "arm64"
-scipy>=1.14; sys_platform == "darwin" and platform_machine == "arm64"
-tiktoken>=0.8; sys_platform == "darwin" and platform_machine == "arm64"
-more-itertools>=10; sys_platform == "darwin" and platform_machine == "arm64"

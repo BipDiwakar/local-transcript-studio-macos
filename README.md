@@ -18,6 +18,8 @@ open "dist/Local Transcript Studio.app"
 
 The setup script installs dependencies into an app runtime outside the bundle. Opening the app does not install dependencies or download a speech model until transcription needs one. The build is signed locally, writes only to the output folder, and refuses to replace an existing bundle. Pass a different output folder to the build script to keep multiple builds.
 
+The base runtime uses the CPU engine. On Apple Silicon, run `zsh scripts/setup_mlx.command` and reopen Studio only if you want optional GPU acceleration. SentencePiece for the upcoming Live translation feature is installed separately using `zsh scripts/setup_live_translation.command` and is not required for file transcription or Live captions.
+
 You can also use `zsh launch_desktop_app.command` directly from the checkout. Add `--browser` to open Studio in the default browser, or `--browser --no-open` to print the local URL without opening a window. If a Finder launch fails, check `~/Library/Logs/Local Transcript Studio/desktop.log`.
 
 For startup, microphone, and export problems, see [Troubleshooting](docs/troubleshooting.md).

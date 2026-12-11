@@ -101,3 +101,48 @@ def test_split_prefers_a_pause_near_the_upload_boundary(tmp_path, monkeypatch):
     with wave.open(str(source), "rb") as audio:
         frames = cloud._chunk_length(audio, 0, audio.getnframes())
     assert 2 * 16000 < frames <= 2.5 * 16000
+
+
+def test_retry_reuses_finished_parts_after_quota_stop(tmp_path, monkeypatch):
+    clip = tmp_path / "short.wav"
+    write_wave(clip, 7)
+    monkeypatch.setattr(cloud, "CHUNK_SECONDS", 3)
+    calls = []
+
+    def request(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 2:
+            raise cloud.CloudError("Quota reached")
+        return {"text": "Demo caption."}
+
+    monkeypatch.setattr(cloud, "request_chunk", request)
+    checkpoint = {}
+    params = dict(key="sample", model=cloud.MODELS[0], language="en", prompt="", cancel=threading.Event(),
+                  progress=lambda *_: None, checkpoint=checkpoint)
+    with pytest.raises(cloud.CloudError, match="Quota"):
+        cloud.transcribe_cloud(clip, **params)
+    assert set(checkpoint) == {0}
+    result = cloud.transcribe_cloud(clip, **params)
+    assert len(calls) == 4
+    assert [segment.start for segment in result.segments] == [0, 3, 6]
+
+
+def test_cancellation_keeps_completed_part_but_does_not_send_another(tmp_path, monkeypatch):
+    clip = tmp_path / "short.wav"
+    write_wave(clip, 7)
+    monkeypatch.setattr(cloud, "CHUNK_SECONDS", 3)
+    cancel = threading.Event()
+    calls = []
+
+    def request(*args, **params):
+        assert params["cancel"] is cancel
+        calls.append(True)
+        cancel.set()
+        return {"text": "Saved first caption."}
+
+    monkeypatch.setattr(cloud, "request_chunk", request)
+    checkpoint = {}
+    with pytest.raises(cloud.CancelledTranscriptionError):
+        cloud.transcribe_cloud(clip, key="sample", model=cloud.MODELS[0], language="en", prompt="",
+                               progress=lambda *_: None, cancel=cancel, checkpoint=checkpoint)
+    assert len(calls) == len(checkpoint) == 1

@@ -170,7 +170,10 @@ def _chunk_length(source: wave.Wave_read, start: int, total: int) -> int:
 
 
 def transcribe_cloud(audio: Path, *, key: str, model: str, language: str | None, prompt: str,
-                     progress: Callable[[float, str], None], cancel: Event) -> TranscriptResult:
+                     progress: Callable[[float, str], None], cancel: Event,
+                     checkpoint: dict[int, dict] | None = None) -> TranscriptResult:
+    if checkpoint is None:
+        checkpoint = {}
     segments = []
     languages = {}
     with wave.open(str(audio), "rb") as source:
@@ -190,20 +193,23 @@ def transcribe_cloud(audio: Path, *, key: str, model: str, language: str | None,
             if cancel.is_set():
                 raise CancelledTranscriptionError()
             if time.monotonic() > deadline:
-                raise CloudError("Online transcription timed out. Try again or choose Offline.")
+                raise CloudError("Online transcription timed out. You can resume with the same settings.")
             count = _chunk_length(source, start, total)
             progress(0.08 + 0.9 * start / total, f"Groq: processing part {index}")
             offset, duration = start / rate, count / rate
 
-            source.setpos(start)
-            with wave.open(str(part), "wb") as target:
-                target.setparams(source.getparams())
-                for frames in range(0, count, rate):
-                    if cancel.is_set():
-                        raise CancelledTranscriptionError()
-                    target.writeframesraw(source.readframes(min(rate, count - frames)))
-            data = request_chunk(part, key=key, model=model, language=language, prompt=prompt, cancel=cancel)
+            data = checkpoint.get(start)
+            if data is None:
+                source.setpos(start)
+                with wave.open(str(part), "wb") as target:
+                    target.setparams(source.getparams())
+                    for frames in range(0, count, rate):
+                        if cancel.is_set():
+                            raise CancelledTranscriptionError()
+                        target.writeframesraw(source.readframes(min(rate, count - frames)))
+                data = request_chunk(part, key=key, model=model, language=language, prompt=prompt, cancel=cancel)
             segments.extend(_segments(data, duration, offset))
+            checkpoint[start] = data
             if cancel.is_set():
                 raise CancelledTranscriptionError()
             detected = data.get("language")

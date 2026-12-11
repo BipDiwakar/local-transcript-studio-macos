@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add opt-in Online file transcription with Groq. Offline remains the default.
+- Add optional on-device Portuguese and English Live translation with a separate track.
+- Compare file mode accuracy, processing time, and peak memory using the same recording.
+
 ## Initial public source release
 
 - Transcribe audio and video on your Mac without uploading recordings. Choose the spoken language, apply saved vocabulary, and switch between speed and accuracy presets.

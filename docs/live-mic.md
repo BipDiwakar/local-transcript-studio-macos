@@ -5,7 +5,15 @@
 3. Use **Pause** when you don't want more speech captured. **Resume** uses the same session. **Stop** finishes the current phrase. **Clear** discards the captions shown for that session.
 4. **Open in Editor** makes the captions an editable draft. **Save Project** keeps a named copy without replacing your file workspace.
 
-Live transcribes the selected microphone input locally. This release does not translate captions or save microphone audio. File transcription and Live share the same inference slot; stop one before starting the other.
+Live transcribes the selected microphone input locally and does not save microphone audio. File transcription and Live share the same inference slot; stop one before starting the other.
+
+## Portuguese and English translation
+
+After setting up the main app runtime, run `zsh scripts/setup_live_translation.command` and reopen Studio. For a manually managed virtual environment, install `requirements-live.txt` into that environment instead.
+
+Select **Portuguese** or **English** as the spoken language. Download the matching Argos pack (about 69 MB or 66 MB), enable **Translate locally**, then start listening. Select **Original** or **Translation** to choose which track you see and send to the editor or projects. To change direction, stop the session and select the other spoken language. Portuguese is not labeled as a specific regional variety.
+
+Only confirmed captions are translated. Slow or failed translations may leave gaps in the translated track; original captions remain available. Translation packs are stored under the app's local data folder in `translation-models`, outside the app bundle.
 
 ## If the microphone does not work
 

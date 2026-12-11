@@ -18,7 +18,9 @@ open "dist/Local Transcript Studio.app"
 
 The setup script installs dependencies into an app runtime outside the bundle. Opening the app does not install dependencies or download a speech model until transcription needs one. The build is signed locally, writes only to the output folder, and refuses to replace an existing bundle. Pass a different output folder to the build script to keep multiple builds.
 
-The base runtime uses the CPU engine. On Apple Silicon, run `zsh scripts/setup_mlx.command` and reopen Studio only if you want optional GPU acceleration. SentencePiece for the upcoming Live translation feature is installed separately using `zsh scripts/setup_live_translation.command` and is not required for file transcription or Live captions.
+The base runtime supports both CPU engines. **Efficiency (2 CPU threads)** uses the same Whisper models as standard CPU mode. Run `zsh scripts/setup_mlx.command` only if you want Apple Silicon GPU acceleration, or `zsh scripts/setup_live_translation.command` to enable optional Live translation.
+
+To try the upgrade without replacing the regular app or using its projects and credentials, build with `zsh scripts/build_macos_app.command --preview` and open **Transcript Studio Upgrade Preview.app** from the output folder. The preview has its own data, exports, model cache, and Keychain entry. It can reuse the same base Python runtime.
 
 You can also use `zsh launch_desktop_app.command` directly from the checkout. Add `--browser` to open Studio in the default browser, or `--browser --no-open` to print the local URL without opening a window. If a Finder launch fails, check `~/Library/Logs/Local Transcript Studio/desktop.log`.
 
@@ -59,7 +61,7 @@ Open **Projects** to find, reopen, or rename a saved transcript. Drafts are stor
 
 On macOS, open **Live Mic** and select an audio input, language, and model. Select **Start Listening** and use **Pause** or **Stop** as needed. Open the captions in the editor or save them directly as a project. The underlying `/api/live` WebSocket streams status and captions.
 
-Live requires microphone access for the process launching FFmpeg. File transcription and Live take turns using the speech model. This version does not translate Live speech or save the microphone audio.
+Live requires microphone access for the process launching FFmpeg. File transcription and Live take turns using the speech model. Optional Portuguese and English translation packs run on-device, and the microphone audio is not saved.
 
 See the [Live Mic guide](docs/live-mic.md) for permissions and saving captions.
 

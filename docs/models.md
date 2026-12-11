@@ -15,4 +15,6 @@ These are presets, not guarantees. Results depend on audio quality, language, an
 
 The first use of a model needs internet to cache its files. Subsequent runs can use the completed cache. Changing engines may need a separate model download. [Faster Whisper](https://github.com/SYSTRAN/faster-whisper) is the default CPU path. Apple Silicon acceleration is offered only when the optional [MLX Whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) runtime is available.
 
-Live Mic is separate from the file presets: **Tiny** prioritizes latency, and **Small** is the heavier option. If speech lags, switch to Tiny or record the meeting with a separate recorder and transcribe the file afterward.
+**Efficiency (2 CPU threads)** uses the same cached models as the standard CPU engine. Choose it under **Processing Engine** for a file, under **Engine** in Live Mic, or save it as the default in Settings. It limits Whisper's decoding threads; capture, translation, and the interface still do their own work.
+
+Live Mic is separate from the file presets: **Tiny** prioritizes latency, and **Small** is the heavier option. For a quiet recording, start with Small and the spoken language selected. If speech lags, try Tiny or record the meeting with a separate recorder and transcribe the file afterward.

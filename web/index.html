@@ -5,10 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
   <title>Local Transcript Studio</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app-shell" id="app-shell">
+  <main class="startup-screen" id="startup-screen" aria-labelledby="startup-title">
+    <h1 id="startup-title">Open the Mac app</h1>
+    <p class="muted" id="startup-detail">This is a source file. Open Transcript Studio from Applications to use Studio.</p>
+  </main>
+  <div class="app-shell" id="app-shell" hidden>
     <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
       <div class="sidebar-top">
         <div class="brand">
@@ -537,6 +541,6 @@
     <div id="toast-live" aria-live="polite" class="visually-hidden"></div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>

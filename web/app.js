@@ -13,6 +13,9 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  if (location.protocol === "file:") return;
+  $("startup-title").textContent = "Opening Transcript Studio";
+  $("startup-detail").textContent = "";
 
   async function api(url, options = {}) {
     const resp = await fetch(url, options);
@@ -1382,5 +1385,11 @@
     showStage("intake");
   }
 
-  init().catch((error) => showToast(error.message, { isError: true, durationMs: 0 }));
+  init().then(() => {
+    $("app-shell").hidden = false;
+    $("startup-screen").hidden = true;
+  }).catch((error) => {
+    $("startup-title").textContent = "Studio couldn’t start";
+    $("startup-detail").textContent = error.message;
+  });
 })();

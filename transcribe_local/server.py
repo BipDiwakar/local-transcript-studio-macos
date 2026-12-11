@@ -28,6 +28,7 @@ from .config import DEFAULT_MAX_FILE_MB, EFFICIENCY_ENGINE, ENGINES, LANGUAGES, 
 from .exporters import docx_bytes, pdf_bytes, srt_bytes, txt_bytes, vtt_bytes
 from .formatting import cleanup_transcript, meeting_notes, refine_transcript_format, reliability_warnings, timestamped_text
 from .live import LiveTranscriber
+from .live_translation import DIRECTIONS, LocalTranslator, runtime_available as translation_runtime_available
 from .media import (
     MediaError,
     analyze_audio,
@@ -109,6 +110,7 @@ _CLOUD_CHECKPOINTS: dict[tuple, dict[int, dict]] = {}
 _STATE_LOCK = threading.Lock()
 _PROJECTS_LOCK = threading.Lock()
 _VOCAB_LOCK = threading.Lock()
+_TRANSLATION_DOWNLOAD = threading.Lock()
 _INFERENCE_SLOT = threading.Lock()
 _TERMINAL_STATES = {"completed", "cancelled", "failed"}
 _MAX_RECENT_JOBS = 12
@@ -124,6 +126,10 @@ class TranscribeRequest(BaseModel):
     mode: Literal["offline", "online"] = "offline"
     cloud_model: str = cloud.MODELS[0]
     upload_consent: StrictBool = False
+
+
+class TranslationDownloadPayload(BaseModel):
+    source: Literal["pt", "en"]
 
 
 class SessionPayload(BaseModel):
@@ -197,6 +203,7 @@ class LiveStartPayload(BaseModel):
     engine: str = "faster-whisper"
     language_label: str = "English"
     key_terms: str = ""
+    translate: StrictBool = False
 
 
 app = FastAPI(title="Local Transcript Studio", version="2.0.0")
@@ -263,6 +270,35 @@ async def api_save_cloud_key(request: Request) -> dict[str, bool]:
 @app.delete("/api/cloud/key")
 def api_remove_cloud_key() -> dict[str, bool]:
     return _update_cloud_key(None)
+
+
+def _translator() -> LocalTranslator:
+    return LocalTranslator(APP_SUPPORT_DIR / "translation-models")
+
+
+@app.get("/api/live/translation")
+def api_live_translation() -> dict[str, Any]:
+    translator = _translator()
+    return {
+        "runtime": translation_runtime_available(),
+        "installed": {language: translator.installed(language) for language in DIRECTIONS},
+    }
+
+
+@app.post("/api/live/translation/download")
+def api_download_translation(payload: TranslationDownloadPayload) -> dict[str, Any]:
+    if not translation_runtime_available():
+        raise HTTPException(status_code=409, detail="Run the optional Live translation setup first, then reopen Studio.")
+    if not _TRANSLATION_DOWNLOAD.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A translation pack download is already running.")
+    try:
+        _translator().install(payload.source)
+    except Exception as exc:
+        _LOG.exception("Unable to install translation pack")
+        raise HTTPException(status_code=502, detail="Could not install the translation pack. Check your connection, available disk space, and existing pack folder before retrying.") from exc
+    finally:
+        _TRANSLATION_DOWNLOAD.release()
+    return api_live_translation()
 
 
 @app.post("/api/session")
@@ -560,6 +596,7 @@ def bootstrap() -> dict[str, Any]:
         ],
         "vocab_profiles": load_vocab_profiles(),
         "cloud_models": list(cloud.MODELS),
+        "live_translation": api_live_translation(),
         "max_file_mb": DEFAULT_MAX_FILE_MB,
     }
 
@@ -864,14 +901,50 @@ async def live_ws(websocket: WebSocket) -> None:
     events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     capture: LiveTranscriber | None = None
     shutdown: asyncio.Task[None] | None = None
+    translations: asyncio.Queue[tuple[int, dict[str, Any]] | None] = asyncio.Queue(maxsize=8)
+    translation_task: asyncio.Task[None] | None = None
+    generation = 0
+    warned = False
+
+    def translation_warning(message: str) -> None:
+        nonlocal warned
+        if not warned:
+            emit({"type": "translation_warning", "message": message})
+            warned = True
+
+    async def translate_captions(translator: LocalTranslator, language: str) -> None:
+        while (item := await translations.get()) is not None:
+            started, segment = item
+            try:
+                text = await asyncio.to_thread(translator.translate, segment["text"], language)
+            except Exception:
+                if started == generation:
+                    translation_warning("A caption could not be translated. The original is still available.")
+                continue
+            if started == generation and text.strip():
+                emit({"type": "translated", "segment": {**segment, "text": text}, "language": DIRECTIONS[language]})
 
     def emit(event: dict[str, Any]) -> None:
         events.put_nowait(event)
 
     def emit_capture(event: dict[str, Any]) -> None:
         def enqueue() -> None:
+            nonlocal generation, warned
+            if translation_task is not None and event.get("state") == "stopped":
+                return
             emit(event)
-            if event.get("type") == "error":
+            kind = event.get("type")
+            if kind == "cleared":
+                generation += 1
+                warned = False
+                while not translations.empty():
+                    translations.get_nowait()
+            elif kind == "committed" and translation_task is not None and "segment" in event:
+                try:
+                    translations.put_nowait((generation, event["segment"]))
+                except asyncio.QueueFull:
+                    translation_warning("Translation fell behind and skipped a caption. Original captions are still available.")
+            elif kind == "error":
                 events.put_nowait(None)
 
         loop.call_soon_threadsafe(enqueue)
@@ -904,7 +977,7 @@ async def live_ws(websocket: WebSocket) -> None:
             await asyncio.shield(shutdown)
 
     async def receive_commands() -> bool:
-        nonlocal capture
+        nonlocal capture, translation_task
         while True:
             try:
                 message = await websocket.receive_json()
@@ -918,6 +991,15 @@ async def live_ws(websocket: WebSocket) -> None:
             action = message.get("action")
             if action == "stop":
                 await stop_capture()
+                if translation_task is not None:
+                    try:
+                        async with asyncio.timeout(8):
+                            await translations.put(None)
+                            await asyncio.shield(translation_task)
+                    except TimeoutError:
+                        translation_task.cancel()
+                        translation_warning("Translation did not finish in time. Original captions are still available.")
+                    emit({"type": "status", "state": "stopped"})
                 events.put_nowait(None)
                 return True
             if capture is not None and action == "pause":
@@ -943,6 +1025,13 @@ async def live_ws(websocket: WebSocket) -> None:
             ):
                 emit({"type": "error", "message": "Select an available microphone, language, and model."})
                 continue
+            language = LANGUAGES[options.language_label]
+            translator = None
+            if options.translate:
+                translator = _translator()
+                if language not in DIRECTIONS or not translation_runtime_available() or not translator.installed(language):
+                    emit({"type": "error", "message": "Select English or Portuguese and install that translation pack first."})
+                    continue
             if not _INFERENCE_SLOT.acquire(blocking=False):
                 emit({"type": "error", "message": "Finish the current transcription before starting Live."})
                 continue
@@ -955,6 +1044,8 @@ async def live_ws(websocket: WebSocket) -> None:
                     key_terms=options.key_terms,
                     event_callback=emit_capture,
                 )
+                if translator is not None:
+                    translation_task = asyncio.create_task(translate_captions(translator, language))
                 capture.start()
             except Exception:
                 _LOG.exception("Unable to start Live capture")
@@ -979,6 +1070,9 @@ async def live_ws(websocket: WebSocket) -> None:
                     task.cancel()
             await asyncio.gather(receiver, sender, return_exceptions=True)
         finally:
+            if translation_task is not None:
+                translation_task.cancel()
+                await asyncio.gather(translation_task, return_exceptions=True)
             await stop_capture()
 
 

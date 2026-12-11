@@ -1,4 +1,6 @@
 import io
+import threading
+import wave
 
 import pytest
 
@@ -62,3 +64,40 @@ def test_provider_timing_must_be_finite():
     data = {"text": "Example.", "segments": [{"start": "NaN", "end": 0.8, "text": "Example."}]}
     with pytest.raises(cloud.CloudError, match="timings"):
         cloud._segments(data, duration=1, offset=0)
+
+
+def write_wave(file, seconds):
+    with wave.open(str(file), "wb") as target:
+        target.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        for _ in range(seconds):
+            target.writeframes(bytes(32000))
+
+
+def test_one_hour_cloud_transcription_uses_bounded_parts_and_absolute_timing(tmp_path, monkeypatch):
+    audio = tmp_path / "long.wav"
+    write_wave(audio, 3600)
+    sizes = []
+
+    def request(path, **options):
+        sizes.append(path.stat().st_size)
+        assert options["language"] == "pt"
+        return {"text": "Exemplo.", "language": "pt", "segments": [{"start": 2, "end": 4, "text": "Exemplo."}]}
+
+    monkeypatch.setattr(cloud, "request_chunk", request)
+    result = cloud.transcribe_cloud(audio, key="sample", model=cloud.MODELS[0], language="pt", prompt="",
+                                    cancel=threading.Event(), progress=lambda *_: None)
+    assert len(sizes) == 6 and max(sizes) < 25_000_000
+    assert [segment.start for segment in result.segments] == [2 + 600 * i for i in range(6)]
+    assert result.detected_language == "pt"
+
+
+def test_split_prefers_a_pause_near_the_upload_boundary(tmp_path, monkeypatch):
+    source = tmp_path / "pauses.wav"
+    monkeypatch.setattr(cloud, "CHUNK_SECONDS", 3)
+    loud = b"\x00\x10" * 16000
+    with wave.open(str(source), "wb") as target:
+        target.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        target.writeframes(loud * 2 + bytes(16000) + loud * 2)
+    with wave.open(str(source), "rb") as audio:
+        frames = cloud._chunk_length(audio, 0, audio.getnframes())
+    assert 2 * 16000 < frames <= 2.5 * 16000

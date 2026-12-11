@@ -5,13 +5,20 @@ import json
 import math
 import re
 import ssl
+import time
 import uuid
+import wave
+from array import array
 from pathlib import Path
 from threading import Event
+from typing import Callable
 
-from .transcription import CancelledTranscriptionError, TranscriptSegment
+from .formatting import assemble_paragraphs
+from .transcription import CancelledTranscriptionError, TranscriptResult, TranscriptSegment
 
 MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
+CHUNK_SECONDS = 600
+MAX_RECORDING_SECONDS = 7200
 SERVICE = "Local Transcript Studio - Groq"
 
 
@@ -143,3 +150,67 @@ def _segments(data: dict, duration: float, offset: float) -> list[TranscriptSegm
             end = max(begin, min(duration, end))
             segments.append(TranscriptSegment(offset + begin, offset + end, text))
     return segments
+
+
+def _chunk_length(source: wave.Wave_read, start: int, total: int) -> int:
+    limit = CHUNK_SECONDS * source.getframerate()
+    if total - start <= limit:
+        return total - start
+
+    # Prefer a nearby quiet pause without exceeding the upload limit.
+    block = source.getframerate() // 10
+    boundary = start + limit
+    source.setpos(boundary - 20 * block)
+    sample = array("h", source.readframes(20 * block))
+    for offset in range(19 * block, -1, -block):
+        pcm = sample[offset:offset + block]
+        if pcm and sum(value * value for value in pcm) / len(pcm) <= 180 ** 2:
+            return limit - 19 * block + offset
+    return limit
+
+
+def transcribe_cloud(audio: Path, *, key: str, model: str, language: str | None, prompt: str,
+                     progress: Callable[[float, str], None], cancel: Event) -> TranscriptResult:
+    segments = []
+    languages = {}
+    with wave.open(str(audio), "rb") as source:
+        rate = source.getframerate()
+        total = source.getnframes()
+        if not total:
+            raise CloudError("The recording has no audio.")
+        if (rate, source.getnchannels(), source.getsampwidth()) != (16000, 1, 2):
+            raise CloudError("Online transcription requires normalized 16 kHz audio.")
+        if total > MAX_RECORDING_SECONDS * rate:
+            raise CloudError("Online mode accepts up to two hours per recording. Choose Offline for longer files.")
+        part = audio.with_name("request.wav")
+        deadline = time.monotonic() + 1800
+        start = 0
+        index = 1
+        while start < total:
+            if cancel.is_set():
+                raise CancelledTranscriptionError()
+            if time.monotonic() > deadline:
+                raise CloudError("Online transcription timed out. Try again or choose Offline.")
+            count = _chunk_length(source, start, total)
+            progress(0.08 + 0.9 * start / total, f"Groq: processing part {index}")
+            offset, duration = start / rate, count / rate
+
+            source.setpos(start)
+            with wave.open(str(part), "wb") as target:
+                target.setparams(source.getparams())
+                for frames in range(0, count, rate):
+                    if cancel.is_set():
+                        raise CancelledTranscriptionError()
+                    target.writeframesraw(source.readframes(min(rate, count - frames)))
+            data = request_chunk(part, key=key, model=model, language=language, prompt=prompt, cancel=cancel)
+            segments.extend(_segments(data, duration, offset))
+            if cancel.is_set():
+                raise CancelledTranscriptionError()
+            detected = data.get("language")
+            if isinstance(detected, str) and detected:
+                languages[detected] = languages.get(detected, 0) + count
+            start += count
+            index += 1
+    segments.sort(key=lambda segment: segment.start)
+    detected = max(languages, key=languages.get) if languages else language
+    return TranscriptResult(assemble_paragraphs(segments), detected, None, len(segments), tuple(segments), engine_used=model)
